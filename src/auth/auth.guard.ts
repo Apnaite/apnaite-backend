@@ -1,0 +1,47 @@
+import {
+  type CanActivate,
+  createParamDecorator,
+  type ExecutionContext,
+  Injectable,
+  UnauthorizedException,
+} from "@nestjs/common";
+import { AuthService, type User } from "./auth.service.js";
+
+export const sessionCookie = "apnaite_session";
+
+export interface AuthContext {
+  user: User;
+  sessionId: string;
+}
+
+type AuthedRequest = { headers: Record<string, string | string[] | undefined>; auth?: AuthContext };
+
+export function readCookie(header: string | string[] | undefined, name: string) {
+  const value = Array.isArray(header) ? header.join("; ") : header;
+  for (const part of value?.split(";") ?? []) {
+    const index = part.indexOf("=");
+    if (index > 0 && part.slice(0, index).trim() === name) return part.slice(index + 1).trim();
+  }
+  return null;
+}
+
+/** Lets a request through only with a valid session cookie; puts the user on `req.auth`. */
+@Injectable()
+export class AuthGuard implements CanActivate {
+  constructor(private readonly auth: AuthService) {}
+
+  async canActivate(context: ExecutionContext) {
+    const request = context.switchToHttp().getRequest<AuthedRequest>();
+    const token = readCookie(request.headers.cookie, sessionCookie);
+    const result = token ? await this.auth.authenticate(token) : null;
+    if (!result) throw new UnauthorizedException("Log in to continue.");
+    request.auth = result;
+    return true;
+  }
+}
+
+/** The signed-in user's session, in a handler behind `AuthGuard`. */
+export const CurrentAuth = createParamDecorator(
+  (_data: unknown, context: ExecutionContext): AuthContext =>
+    context.switchToHttp().getRequest<AuthedRequest>().auth!,
+);

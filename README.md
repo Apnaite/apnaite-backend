@@ -1,1 +1,140 @@
 # apnaite-backend
+
+NestJS 12 API for Apnaite, on PostgreSQL with Prisma 7.
+
+- API: http://127.0.0.1:3001/api
+- Swagger docs: http://127.0.0.1:3001/api/docs (JSON spec at `/api/docs/json`)
+- Health check: http://127.0.0.1:3001/api/health
+
+## Requirements
+
+- Node.js 20.19+ or 22.12+
+- PostgreSQL running locally
+
+## First-time setup
+
+1. Create the database, its login, and the shadow database Prisma Migrate uses (once):
+
+   ```bash
+   createuser --pwprompt apnaite_local
+   createdb --owner=apnaite_local apnaite_local
+   createdb --owner=apnaite_local apnaite_local_shadow
+   ```
+
+2. Install packages and create `.env`:
+
+   ```bash
+   npm ci
+   cp .env.example .env
+   ```
+
+   Replace `replace_me` in `.env` with the database password (URL-encode special characters).
+
+3. Create the tables:
+
+   - **No migrations in `prisma/migrations` yet (first developer):** create the first one from
+     `schema.prisma`:
+
+     ```bash
+     npm run prisma:migrate:dev -- --name init
+     ```
+
+   - **Migrations already committed (everyone else):**
+
+     ```bash
+     npm run prisma:migrate:deploy
+     ```
+
+4. Start the API:
+
+   ```bash
+   npm run dev
+   ```
+
+## Commands
+
+| Command                                      | What it does                                                                                        |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `npm run dev`                                | Generate the Prisma Client, compile, and restart on every save                                      |
+| `npm run build`                              | Generate the Prisma Client and compile to `dist/`                                                   |
+| `npm start`                                  | Run the compiled API (`dist/main.js`) with `.env`                                                   |
+| `npm run prisma:generate`                    | Regenerate the Prisma Client from `schema.prisma`                                                   |
+| `npm run prisma:migrate:create -- --name x`  | Write a migration file from the changes in `schema.prisma`, **without** applying it                 |
+| `npm run prisma:migrate:dev -- --name x`     | Write the migration file (if needed), apply it to the local database and regenerate the client      |
+| `npm run prisma:migrate:deploy`              | Apply migrations not yet run, without creating new ones (servers, CI, new machines)                 |
+| `npm run prisma:migrate:status`              | Show whether the database matches the migration files                                               |
+| `npm run prisma:migrate:reset`               | **Delete all data**, recreate the database and re-apply every migration (local only)                |
+| `npm run prisma:studio`                      | Browse and edit data in the browser                                                                 |
+
+## Changing the database
+
+Never write migration SQL by hand from scratch: change `prisma/schema.prisma` and let Prisma
+generate it.
+
+1. Edit `prisma/schema.prisma`.
+2. Create the migration file and check the SQL it wrote in `prisma/migrations/<timestamp>_<name>/`:
+
+   ```bash
+   npm run prisma:migrate:create -- --name add_invitations
+   ```
+
+3. Apply it locally:
+
+   ```bash
+   npm run prisma:migrate:dev
+   ```
+
+   (Or skip step 2 and run `npm run prisma:migrate:dev -- --name add_invitations` directly.)
+
+4. Commit `schema.prisma` and the new migration folder together. Never edit a migration that is
+   already committed or applied; make a new one instead.
+
+On a server, run only `npm run prisma:migrate:deploy`.
+
+If `prisma:migrate:dev` says the database has drifted and needs a reset, it is asking to delete
+the local data. Say yes only on your own development database.
+
+## Environment variables
+
+See `.env.example`.
+
+| Variable              | Purpose                                                                                     |
+| --------------------- | ------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`        | PostgreSQL connection URL                                                                   |
+| `SHADOW_DATABASE_URL` | Optional. Scratch database for `prisma migrate dev`; defaults to `DATABASE_URL` + `_shadow` |
+| `PORT`                | API port, default `3001`                                                                    |
+| `FRONTEND_ORIGINS`    | Comma-separated origins allowed by CORS and CSRF                                            |
+| `OTP_DELIVERY`        | `console`: login codes are printed in the API log (development only)                        |
+| `COOKIE_SECURE`       | `true` adds the `Secure` flag to the session cookie (default in production)                 |
+| `SWAGGER`             | `true`/`false` to force the docs on or off (default: on except in production)               |
+
+## Authentication
+
+Phone number + one-time code; the same flow signs up and logs in.
+
+1. `POST /api/auth/otp/request` `{ "phone": "98765 43210" }`: sends a code. In development the
+   code is printed in the API log.
+2. `POST /api/auth/otp/verify` `{ "phone", "code", "name"? }`: creates the account if new and sets
+   the `apnaite_session` cookie (HttpOnly, 30 days).
+3. `GET /api/auth/me`, `PATCH /api/auth/me` `{ "name" }`, `POST /api/auth/logout`,
+   `POST /api/auth/logout-all`.
+
+From the frontend, call the API with `fetch(url, { credentials: "include" })`, and use the same
+host name for both (`localhost` with `localhost`), or the browser won't send the cookie.
+
+Protect a route with `@UseGuards(AuthGuard)` and read the user with `@CurrentAuth()`.
+
+## Project layout
+
+```
+prisma/
+  schema.prisma       database models
+  migrations/         generated by the prisma:migrate commands, committed to git
+prisma.config.ts      Prisma CLI settings (schema path, database URLs)
+src/
+  main.ts             app setup: CORS, CSRF, security headers, Swagger
+  config.ts           reads and checks environment variables
+  prisma/             PrismaService (inject it anywhere)
+  auth/               phone OTP sign up / log in, sessions, AuthGuard
+  generated/prisma/   Prisma Client (generated, not committed)
+```

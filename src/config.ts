@@ -29,3 +29,26 @@ export function httpConfig() {
 
   return { port, origins };
 }
+
+const isProduction = process.env.NODE_ENV === "production";
+
+export function authConfig() {
+  const delivery = process.env.OTP_DELIVERY ?? (isProduction ? "" : "console");
+  if (delivery !== "console") {
+    throw new Error('OTP_DELIVERY must be "console". No SMS or WhatsApp provider is set up yet.');
+  }
+  if (isProduction) {
+    throw new Error(
+      "OTP_DELIVERY=console prints login codes in the server log. Set up an SMS or WhatsApp provider before running in production.",
+    );
+  }
+
+  const secure = process.env.COOKIE_SECURE ? process.env.COOKIE_SECURE === "true" : isProduction;
+  return { delivery, cookieSecure: secure } as const;
+}
+
+/** Swagger UI at /api/docs: on by default in development, off in production. */
+export function docsEnabled() {
+  const value = process.env.SWAGGER;
+  return value ? value === "true" : !isProduction;
+}

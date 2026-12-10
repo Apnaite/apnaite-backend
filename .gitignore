@@ -20,3 +20,6 @@ npm-debug.log*
 .vscode/*
 !.vscode/settings.json
 !.vscode/extensions.json
+
+# Prisma Client, made by `prisma generate`
+src/generated/
