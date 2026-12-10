@@ -43,8 +43,15 @@ export function authConfig() {
     );
   }
 
+  // Development login: every code is this value, so no SMS is needed. Set DEV_OTP_CODE= (empty)
+  // to get random codes, printed in the API log. Never allowed in production (checked above).
+  const devOtpCode = process.env.DEV_OTP_CODE ?? "111111";
+  if (devOtpCode && !/^\d{6}$/.test(devOtpCode)) {
+    throw new Error("DEV_OTP_CODE must be 6 digits, or empty for random codes.");
+  }
+
   const secure = process.env.COOKIE_SECURE ? process.env.COOKIE_SECURE === "true" : isProduction;
-  return { delivery, cookieSecure: secure } as const;
+  return { delivery, cookieSecure: secure, devOtpCode: devOtpCode || null } as const;
 }
 
 /** Swagger UI at /api/docs: on by default in development, off in production. */

@@ -21,10 +21,12 @@ if (docsEnabled()) {
   const config = new DocumentBuilder()
     .setTitle("Apnaite API")
     .setDescription(
-      "Log in with POST /auth/otp/request, then /auth/otp/verify (the code is printed in the API log). " +
-        "The browser then sends the session cookie with every request, including from this page.",
+      "Log in: POST /auth/otp/request, then POST /auth/otp/verify. In development the code is " +
+        "111111. Copy `accessToken` from the response into Authorize → bearer, or rely on the " +
+        "cookie this page now has.",
     )
     .setVersion("0.1.0")
+    .addBearerAuth({ type: "http", scheme: "bearer", description: "accessToken from /auth/otp/verify" })
     .addCookieAuth(sessionCookie)
     .build();
   SwaggerModule.setup("api/docs", app, () => SwaggerModule.createDocument(app, config), {

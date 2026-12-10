@@ -105,6 +105,7 @@ See `.env.example`.
 | `PORT`                | API port, default `3001`                                                                    |
 | `FRONTEND_ORIGINS`    | Comma-separated origins allowed by CORS and CSRF                                            |
 | `OTP_DELIVERY`        | `console`: login codes are printed in the API log (development only)                        |
+| `DEV_OTP_CODE`        | Development login code, `111111` by default; empty for random codes. Refused in production  |
 | `COOKIE_SECURE`       | `true` adds the `Secure` flag to the session cookie (default in production)                 |
 | `SWAGGER`             | `true`/`false` to force the docs on or off (default: on except in production)               |
 
@@ -112,15 +113,40 @@ See `.env.example`.
 
 Phone number + one-time code; the same flow signs up and logs in.
 
-1. `POST /api/auth/otp/request` `{ "phone": "98765 43210" }`: sends a code. In development the
-   code is printed in the API log.
-2. `POST /api/auth/otp/verify` `{ "phone", "code", "name"? }`: creates the account if new and sets
-   the `apnaite_session` cookie (HttpOnly, 30 days).
+1. `POST /api/auth/otp/request` `{ "phone": "98765 43210" }`: "sends" a code.
+2. `POST /api/auth/otp/verify` `{ "phone", "code", "name"? }`: creates the account if new and
+   returns `{ accessToken, tokenType: "Bearer", expiresInSeconds, user, isNewUser, needsName }`.
+   It also sets the same token as the `apnaite_session` cookie (HttpOnly, 30 days).
 3. `GET /api/auth/me`, `PATCH /api/auth/me` `{ "name" }`, `POST /api/auth/logout`,
    `POST /api/auth/logout-all`.
 
-From the frontend, call the API with `fetch(url, { credentials: "include" })`, and use the same
-host name for both (`localhost` with `localhost`), or the browser won't send the cookie.
+### Development login
+
+No SMS provider (Firebase) is set up yet, so in development **every code is `111111`**
+(`DEV_OTP_CODE`). Any valid mobile number works:
+
+```bash
+curl -X POST http://127.0.0.1:3001/api/auth/otp/request \
+  -H 'Content-Type: application/json' -d '{"phone":"9876543210"}'
+
+curl -X POST http://127.0.0.1:3001/api/auth/otp/verify \
+  -H 'Content-Type: application/json' -d '{"phone":"9876543210","code":"111111"}'
+
+curl http://127.0.0.1:3001/api/auth/me -H 'Authorization: Bearer <accessToken>'
+```
+
+In Swagger, run the two calls, then paste `accessToken` into **Authorize → bearer**. You can ask
+for a new code for the same number every 30 seconds. The server refuses to start with
+`NODE_ENV=production` until a real provider replaces the development login.
+
+### Sending the token
+
+- **Postman, Swagger, mobile apps:** header `Authorization: Bearer <accessToken>`.
+- **Browser (Next.js):** nothing to do: call the API with `fetch(url, { credentials: "include" })`
+  and the cookie is sent. Use the same host name for both (`localhost` with `localhost`), or the
+  browser won't send it. Prefer the cookie over keeping the token in `localStorage`.
+
+A request with a Bearer header uses it; otherwise the cookie is used.
 
 Protect a route with `@UseGuards(AuthGuard)` and read the user with `@CurrentAuth()`.
 

@@ -5,6 +5,7 @@ import {
   HttpStatus,
   Injectable,
 } from "@nestjs/common";
+import { authConfig } from "../config.js";
 import type { User as UserRecord } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { OtpSender } from "./otp-sender.js";
@@ -48,6 +49,9 @@ function tooManyRequests(message: string, retryAfterSeconds: number) {
 
 @Injectable()
 export class AuthService {
+  /** Fixed development code (DEV_OTP_CODE, 111111 by default), or null for random codes. */
+  private readonly devOtpCode = authConfig().devOtpCode;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly sender: OtpSender,
@@ -55,9 +59,11 @@ export class AuthService {
 
   /** Sends a new login code to `phone`. The same call serves sign up and log in. */
   async requestCode(phone: string, ip: string | null) {
-    const code = randomInt(0, 10 ** otpLength)
-      .toString()
-      .padStart(otpLength, "0");
+    const code =
+      this.devOtpCode ??
+      randomInt(0, 10 ** otpLength)
+        .toString()
+        .padStart(otpLength, "0");
     const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
 
     await this.prisma.$transaction(async (tx) => {
@@ -76,10 +82,11 @@ export class AuthService {
           throw tooManyRequests(`Wait ${wait} seconds before asking for another code.`, wait);
         }
       }
-      if (recent._count >= maxCodesPerPhonePerHour) {
+      // Hourly limits protect SMS costs; the development login sends nothing, so it skips them.
+      if (!this.devOtpCode && recent._count >= maxCodesPerPhonePerHour) {
         throw tooManyRequests("Too many codes for this number. Try again in an hour.", 3600);
       }
-      if (ip) {
+      if (ip && !this.devOtpCode) {
         const fromIp = await tx.otpChallenge.count({ where: { ip, createdAt: { gt: hourAgo } } });
         if (fromIp >= maxCodesPerIpPerHour) {
           throw tooManyRequests("Too many codes requested. Try again in an hour.", 3600);

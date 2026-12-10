@@ -27,7 +27,11 @@ export class VerifyCodeDto {
   @ApiProperty({ example: "+919876543210" })
   phone!: string;
 
-  @ApiProperty({ description: "The 6-digit code.", example: "123456", pattern: "^\\d{6}$" })
+  @ApiProperty({
+    description: "The 6-digit code. In development it is always 111111 (DEV_OTP_CODE).",
+    example: "111111",
+    pattern: "^\\d{6}$",
+  })
   code!: string;
 
   @ApiPropertyOptional({
@@ -63,6 +67,18 @@ export class UserResponseDto {
 }
 
 export class VerifyCodeResponseDto extends UserResponseDto {
+  @ApiProperty({
+    description: "Session token. Send it as `Authorization: Bearer <accessToken>`; browsers also get it as a cookie.",
+    example: "rOQAAmrWpxLNvjVQCzom9Y5wI7zy9eiym80rqGYvBa8",
+  })
+  accessToken!: string;
+
+  @ApiProperty({ example: "Bearer" })
+  tokenType!: "Bearer";
+
+  @ApiProperty({ description: "Seconds until the token expires (30 days).", example: 2592000 })
+  expiresInSeconds!: number;
+
   @ApiProperty({ description: "True when this call created the account." })
   isNewUser!: boolean;
 

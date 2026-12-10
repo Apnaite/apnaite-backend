@@ -13,6 +13,7 @@ import {
 import { HttpAdapterHost } from "@nestjs/core";
 import {
   ApiBadRequestResponse,
+  ApiBearerAuth,
   ApiBody,
   ApiCookieAuth,
   ApiForbiddenResponse,
@@ -109,7 +110,10 @@ export class AuthController {
   @HttpCode(200)
   @ApiOperation({
     summary: "Check the code, create the account if new, and log in",
-    description: "Sets the `apnaite_session` cookie (HttpOnly, 30 days).",
+    description:
+      "Returns `accessToken` and also sets it as the `apnaite_session` cookie (HttpOnly, 30 days). " +
+      "Browsers can rely on the cookie; Postman, Swagger and mobile apps send " +
+      "`Authorization: Bearer <accessToken>`.",
   })
   @ApiBody({ type: VerifyCodeDto })
   @ApiOkResponse({ type: VerifyCodeResponseDto })
@@ -135,11 +139,19 @@ export class AuthController {
       ...this.cookieOptions,
       maxAge: sessionTtlSeconds,
     });
-    return { user, isNewUser, needsName: !user.name };
+    return {
+      accessToken: token,
+      tokenType: "Bearer",
+      expiresInSeconds: sessionTtlSeconds,
+      user,
+      isNewUser,
+      needsName: !user.name,
+    };
   }
 
   @Get("me")
   @UseGuards(AuthGuard)
+  @ApiBearerAuth()
   @ApiCookieAuth()
   @ApiOperation({ summary: "The logged-in user" })
   @ApiOkResponse({ type: UserResponseDto })
@@ -150,6 +162,7 @@ export class AuthController {
 
   @Patch("me")
   @UseGuards(AuthGuard)
+  @ApiBearerAuth()
   @ApiCookieAuth()
   @ApiOperation({ summary: "Set the user's name" })
   @ApiBody({ type: UpdateMeDto })
@@ -164,6 +177,7 @@ export class AuthController {
   @Post("logout")
   @HttpCode(204)
   @UseGuards(AuthGuard)
+  @ApiBearerAuth()
   @ApiCookieAuth()
   @ApiOperation({ summary: "Log out this device" })
   @ApiNoContentResponse()
@@ -177,6 +191,7 @@ export class AuthController {
   @Post("logout-all")
   @HttpCode(204)
   @UseGuards(AuthGuard)
+  @ApiBearerAuth()
   @ApiCookieAuth()
   @ApiOperation({ summary: "Log out every device" })
   @ApiNoContentResponse()
