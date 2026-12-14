@@ -37,6 +37,7 @@ import {
 } from "./auth.dto.js";
 import { AuthGuard, type AuthContext, CurrentAuth, sessionCookie } from "./auth.guard.js";
 import { AuthService, otpLength, sessionTtlSeconds } from "./auth.service.js";
+import { clientIp } from "../client-ip.js";
 import { normalizePhone } from "./phone.js";
 
 type Fields = Record<string, unknown>;
@@ -99,7 +100,7 @@ export class AuthController {
   @ApiTooManyRequestsResponse({ description: "Asked again too soon or too often.", type: ErrorDto })
   requestCode(@Body() body: unknown, @Req() request: ClientRequest) {
     const phone = phoneField(fields(body));
-    return this.auth.requestCode(phone, request.ip ?? null).then((result) => ({ phone, ...result }));
+    return this.auth.requestCode(phone, clientIp(request)).then((result) => ({ phone, ...result }));
   }
 
   /**
@@ -132,7 +133,7 @@ export class AuthController {
     const name = nameField(input, false);
 
     const { token, user, isNewUser } = await this.auth.verifyCode(phone, code, name, {
-      ip: request.ip ?? null,
+      ip: clientIp(request),
       userAgent: header(request, "user-agent"),
     });
     this.adapterHost.httpAdapter.setCookie(response, sessionCookie, token, {

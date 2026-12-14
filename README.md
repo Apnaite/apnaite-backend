@@ -108,6 +108,8 @@ See `.env.example`.
 | `DEV_OTP_CODE`        | Development login code, `111111` by default; empty for random codes. Refused in production  |
 | `COOKIE_SECURE`       | `true` adds the `Secure` flag to the session cookie (default in production)                 |
 | `SWAGGER`             | `true`/`false` to force the docs on or off (default: on except in production)               |
+| `TRUST_PROXY_HOPS`    | Proxies that append the client address to `X-Forwarded-For` (default `0`; see `.env.example`) |
+| `EVENT_CREATE_LIMIT_PER_HOUR` | New invitations allowed per client address per hour (default `20`)                  |
 
 ## Authentication
 
@@ -150,6 +152,30 @@ A request with a Bearer header uses it; otherwise the cookie is used.
 
 Protect a route with `@UseGuards(AuthGuard)` and read the user with `@CurrentAuth()`.
 
+## Invitations
+
+The full plan is in [docs/invitations-architecture.md](docs/invitations-architecture.md). Phase 1
+is built: invitations are saved on the server, guests open a short link, and hosts edit or delete
+them without an account.
+
+| Endpoint | Who | What |
+| --- | --- | --- |
+| `GET /api/templates` | anyone | The designs an invitation can use |
+| `POST /api/events` | anyone | Create an invitation. Returns `linkToken` (guests open `/i/<linkToken>`) and `manageToken`, shown once |
+| `GET /api/invites/:linkToken` | anyone with the link | What guests see; phone numbers only where `showPhone` is true |
+| `GET /api/events/:id` | manage token or owner | Load for editing, with `revision` |
+| `PUT /api/events/:id` | manage token or owner | Replace the content; send the `revision` you loaded (a newer one gives 409) |
+| `DELETE /api/events/:id` | manage token or owner | Delete it; its links stop working at once |
+| `GET /api/events/mine` | logged in | Invitations the user created while logged in |
+
+- Send the manage token in the `X-Manage-Token` header. Only its SHA-256 hash is stored.
+- An event holds the facts (people, venues, functions with their own date, time, place and dress
+  code); a design shows them with a template. The template catalog lives in
+  `src/events/templates.ts` and is copied to the `templates` table when the API starts.
+- Function dates and times are wall-clock values in the event's time zone (`Asia/Kolkata` by
+  default), so 5:30 pm stays 5:30 pm wherever the guest is.
+- Unknown events and wrong tokens get the same 404, so links can't be probed.
+
 ## Project layout
 
 ```
@@ -162,5 +188,7 @@ src/
   config.ts           reads and checks environment variables
   prisma/             PrismaService (inject it anywhere)
   auth/               phone OTP sign up / log in, sessions, AuthGuard
+  events/             invitations: templates, events, guest links (see docs/)
+  client-ip.ts        the client address for rate limits, behind proxies
   generated/prisma/   Prisma Client (generated, not committed)
 ```

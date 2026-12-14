@@ -32,6 +32,11 @@ function bearerToken(header: string | string[] | undefined) {
   return match ? match[1] : null;
 }
 
+/** The session token a request carries, from `Authorization: Bearer` or else the cookie. */
+export function sessionToken(headers: AuthedRequest["headers"]) {
+  return bearerToken(headers.authorization) ?? readCookie(headers.cookie, sessionCookie);
+}
+
 /**
  * Lets a request through only with a valid session token, from the `Authorization: Bearer`
  * header or else the session cookie; puts the user on `req.auth`.
@@ -42,8 +47,7 @@ export class AuthGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext) {
     const request = context.switchToHttp().getRequest<AuthedRequest>();
-    const token =
-      bearerToken(request.headers.authorization) ?? readCookie(request.headers.cookie, sessionCookie);
+    const token = sessionToken(request.headers);
     const result = token ? await this.auth.authenticate(token) : null;
     if (!result) throw new UnauthorizedException("Log in to continue.");
     request.auth = result;
