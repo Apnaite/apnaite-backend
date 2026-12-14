@@ -5,7 +5,6 @@ import {
   Delete,
   Get,
   HttpCode,
-  NotFoundException,
   Param,
   Post,
   Put,
@@ -29,9 +28,9 @@ import {
   ApiUnauthorizedResponse,
 } from "@nestjs/swagger";
 import { ErrorDto } from "../auth/auth.dto.js";
-import { AuthGuard, type AuthContext, CurrentAuth, sessionToken } from "../auth/auth.guard.js";
-import { AuthService } from "../auth/auth.service.js";
+import { AuthGuard, type AuthContext, CurrentAuth } from "../auth/auth.guard.js";
 import { clientIp } from "../client-ip.js";
+import { EventAccess, invitationNotFound, type ClientRequest } from "./event-access.js";
 import { object, parseEventContent } from "./event-input.js";
 import {
   CreateEventDto,
@@ -46,9 +45,6 @@ import { EventsService } from "./events.service.js";
 import { findTemplate, templateCatalog } from "./templates.js";
 import { isLinkToken } from "./tokens.js";
 
-type ClientRequest = { ip?: string; headers: Record<string, string | string[] | undefined> };
-
-const manageTokenHeader = "x-manage-token";
 
 const manageHeader = ApiHeader({
   name: "X-Manage-Token",
@@ -61,19 +57,11 @@ const manageHeader = ApiHeader({
 export class EventsController {
   constructor(
     private readonly events: EventsService,
-    private readonly auth: AuthService,
+    private readonly access: EventAccess,
   ) {}
 
-  /** The logged-in user, when the request has a valid session; otherwise null. */
-  private async optionalUserId(request: ClientRequest) {
-    const token = sessionToken(request.headers);
-    return token ? ((await this.auth.authenticate(token))?.user.id ?? null) : null;
-  }
-
   private async editable(id: string, request: ClientRequest) {
-    const header = request.headers[manageTokenHeader];
-    const manageToken = (Array.isArray(header) ? header[0] : header) ?? null;
-    return this.events.findEditable(id, { manageToken, userId: await this.optionalUserId(request) });
+    return this.events.findEditable(id, await this.access.credentials(request));
   }
 
   @Post()
@@ -93,7 +81,7 @@ export class EventsController {
     const content = parseEventContent(body, template);
     return this.events.create(template, content, {
       ip: clientIp(request),
-      userId: await this.optionalUserId(request),
+      userId: (await this.access.credentials(request)).userId,
     });
   }
 
@@ -164,8 +152,19 @@ export class InvitesController {
   @ApiOkResponse({ type: InvitationViewDto })
   @ApiNotFoundResponse({ description: "Unknown, removed or expired link.", type: ErrorDto })
   view(@Param("token") token: string) {
-    if (!isLinkToken(token)) throw new NotFoundException("This invitation doesn't exist or this link can't open it.");
+    if (!isLinkToken(token)) invitationNotFound();
     return this.events.guestView(token);
+  }
+
+  @Post(":token/opened")
+  @HttpCode(204)
+  @ApiOperation({
+    summary: "The guest page reports that the link was opened",
+    description: "Sent by the page after it loads in a browser, so link-preview bots don't count.",
+  })
+  @ApiNoContentResponse()
+  async opened(@Param("token") token: string) {
+    if (isLinkToken(token)) await this.events.markOpened(token);
   }
 }
 

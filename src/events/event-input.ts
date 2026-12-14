@@ -49,6 +49,11 @@ export interface ScheduleItemInput {
 }
 
 export interface FunctionInput {
+  /**
+   * Keeps a function the same across edits, so guest access (and later RSVPs) stay attached.
+   * Editors may also choose the id of a new function. Null: the server picks one.
+   */
+  id: string | null;
   name: string;
   kind: FunctionKind;
   /** YYYY-MM-DD */
@@ -181,6 +186,14 @@ function oneOf<T extends string>(value: unknown, path: string, options: Record<s
   return options[value];
 }
 
+export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function optionalId(value: unknown, path: string) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string" || !uuidPattern.test(value)) fail(path, "Use a UUID.");
+  return value.toLowerCase();
+}
+
 function timezone(value: unknown) {
   if (value === undefined || value === null) return "Asia/Kolkata";
   if (typeof value !== "string" || value.length > 64) fail("timezone", "Use an IANA time zone.");
@@ -239,6 +252,7 @@ function eventFunction(value: unknown, path: string): FunctionInput {
   const fields = object(value, path);
   const name = text(fields.name, `${path}.name`, limits.functionName);
   return {
+    id: optionalId(fields.id, `${path}.id`),
     name,
     kind: oneOf(fields.kind, `${path}.kind`, FunctionKind, functionKind(name)),
     date: date(fields.date, `${path}.date`),
@@ -295,6 +309,8 @@ export function parseEventContent(body: unknown, template: TemplateDefinition): 
   const functions = array(fields.functions, "functions", limits.functions).map((item, index) =>
     eventFunction(item, `functions[${index}]`),
   );
+  const ids = functions.flatMap(({ id }) => (id ? [id] : []));
+  if (new Set(ids).size !== ids.length) fail("functions", "Each function id may appear once.");
   const { minFunctions, maxFunctions } = template;
   if (functions.length < minFunctions || (maxFunctions !== null && functions.length > maxFunctions)) {
     const range =

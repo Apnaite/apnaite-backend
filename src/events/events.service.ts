@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   HttpException,
   HttpStatus,
@@ -8,14 +9,14 @@ import {
 import { Prisma } from "../generated/prisma/client.js";
 import { EventStatus, LinkKind, MemberRole } from "../generated/prisma/enums.js";
 import { PrismaService } from "../prisma/prisma.service.js";
-import type { EventContent, Story, VenueInput } from "./event-input.js";
+import { uuidPattern, type EventContent, type Story, type VenueInput } from "./event-input.js";
 import { findTemplate, type TemplateDefinition } from "./templates.js";
-import { hashToken, newLinkToken, newManageToken, tokenMatches } from "./tokens.js";
+import { visibleFunctionIds } from "./visibility.js";
+import { EventAccess, type Credentials } from "./event-access.js";
+import { hashToken, newLinkToken, newManageToken } from "./tokens.js";
 
 type Tx = Prisma.TransactionClient;
 
-const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const editorRoles: MemberRole[] = [MemberRole.OWNER, MemberRole.EDITOR];
 
 /** Everything an invitation shows, read back in the same shape hosts send. */
 const contentInclude = {
@@ -50,8 +51,15 @@ function notFound(): never {
   throw new NotFoundException("This invitation doesn't exist or this link can't open it.");
 }
 
-/** Writes people, venues and functions of a new or emptied event. */
+/**
+ * Writes people, venues and functions. People and venues are replaced; functions are matched
+ * by id, so a function keeps its id, audience and guest access across edits. Functions not in
+ * `content` are deleted.
+ */
 async function writeContent(tx: Tx, eventId: string, content: EventContent) {
+  await tx.eventPerson.deleteMany({ where: { eventId } });
+  await tx.venue.deleteMany({ where: { eventId } });
+
   const venueKey = ({ name, address, mapUrl }: VenueInput) => JSON.stringify([name, address, mapUrl]);
   const venueIds = new Map<string, string>();
   async function venueId(venue: VenueInput) {
@@ -71,18 +79,34 @@ async function writeContent(tx: Tx, eventId: string, content: EventContent) {
     data: content.people.map((person, position) => ({ eventId, position, ...person })),
   });
 
+  const sentIds = content.functions.flatMap(({ id }) => (id ? [id] : []));
+  const known = await tx.eventFunction.findMany({
+    where: { OR: [{ eventId }, { id: { in: sentIds } }] },
+    select: { id: true, eventId: true },
+  });
+  if (known.some((item) => item.eventId !== eventId)) {
+    throw new BadRequestException("functions: An id belongs to another invitation.");
+  }
+  const existing = new Set(known.map(({ id }) => id));
+  await tx.eventFunction.deleteMany({ where: { eventId, id: { notIn: sentIds } } });
+
   for (const [position, item] of content.functions.entries()) {
-    const { location, schedule, date, ...fields } = item;
-    await tx.eventFunction.create({
-      data: {
-        eventId,
-        position,
-        ...fields,
-        date: day(date),
-        venueId: location ? await venueId(location) : primaryVenueId,
-        schedule: { create: schedule.map((entry, index) => ({ position: index, ...entry })) },
-      },
-    });
+    const { id, location, schedule, date, ...fields } = item;
+    const data = {
+      position,
+      ...fields,
+      date: day(date),
+      venueId: location ? await venueId(location) : primaryVenueId,
+    };
+    const steps = schedule.map((entry, index) => ({ position: index, ...entry }));
+    if (id && existing.has(id)) {
+      await tx.functionScheduleItem.deleteMany({ where: { functionId: id } });
+      await tx.eventFunction.update({ where: { id }, data: { ...data, schedule: { create: steps } } });
+    } else {
+      await tx.eventFunction.create({
+        data: { ...(id ? { id } : {}), eventId, ...data, schedule: { create: steps } },
+      });
+    }
   }
 }
 
@@ -104,6 +128,7 @@ function contentOf(event: EventWithContent) {
     })),
     venue: venueOut(event.primaryVenue),
     functions: event.functions.map((item) => ({
+      id: item.id,
       name: item.name,
       kind: item.kind,
       date: dayText(item.date),
@@ -195,7 +220,7 @@ export class EventsService {
    * Finds an event the caller may edit: with its manage token, or as a logged-in owner/editor.
    * Unknown events and wrong tokens get the same 404, so links can't be probed.
    */
-  async findEditable(eventId: string, access: { manageToken: string | null; userId: string | null }) {
+  async findEditable(eventId: string, access: Credentials) {
     if (!uuidPattern.test(eventId)) notFound();
     const event = await this.prisma.event.findUnique({
       where: { id: eventId },
@@ -205,10 +230,7 @@ export class EventsService {
         members: access.userId ? { where: { userId: access.userId } } : false,
       },
     });
-    if (!event) notFound();
-    const byToken = access.manageToken !== null && tokenMatches(access.manageToken, event.manageTokenHash);
-    const byAccount = event.members?.some(({ role }) => editorRoles.includes(role)) ?? false;
-    if (!byToken && !byAccount) notFound();
+    if (!event || !EventAccess.allows(access, event)) notFound();
 
     const templateId = event.designs[0]?.templateId;
     const template = findTemplate(templateId);
@@ -249,9 +271,6 @@ export class EventsService {
           "This invitation was changed somewhere else. Reload it to see the latest version.",
         );
       }
-      await tx.eventFunction.deleteMany({ where: { eventId } });
-      await tx.eventPerson.deleteMany({ where: { eventId } });
-      await tx.venue.deleteMany({ where: { eventId } });
       await tx.design.updateMany({
         where: { eventId, isDefault: true },
         data: { customization: content.customization },
@@ -266,10 +285,24 @@ export class EventsService {
   }
 
   /** What a guest sees through a link. Hidden details (phones not shown, tokens, owners) stay out. */
+  /**
+   * What a guest sees through a link: only the functions that link may see (see
+   * visibility.ts). Hidden functions, group names, other guests, tokens and owners stay out.
+   */
   async guestView(token: string) {
     const link = await this.prisma.inviteLink.findUnique({
       where: { token },
-      include: { design: true, event: { include: contentInclude } },
+      include: {
+        design: true,
+        event: { include: contentInclude },
+        guest: {
+          include: {
+            groups: { select: { group: { select: { functions: { select: { functionId: true } } } } } },
+            overrides: { select: { functionId: true, access: true } },
+          },
+        },
+        group: { select: { functions: { select: { functionId: true } } } },
+      },
     });
     const now = new Date();
     if (
@@ -285,17 +318,48 @@ export class EventsService {
     const template = findTemplate(design?.templateId);
     if (!design || !template) notFound();
 
+    const { guest, group } = link;
+    const seen = new Set(
+      visibleFunctionIds(event.functions, {
+        groupFunctionIds: (guest ? guest.groups.map(({ group }) => group) : group ? [group] : []).flatMap(
+          ({ functions }) => functions.map(({ functionId }) => functionId),
+        ),
+        overrides: guest?.overrides,
+      }),
+    );
+
     const content = contentOf({ ...event, designs: [design] });
     return {
       template: { id: template.id, format: template.format, version: design.templateVersion },
       link: { kind: link.kind },
+      // Personal links greet the guest; group names ("Far relatives") are never shown.
+      viewer: guest
+        ? {
+            name: guest.name,
+            greeting: guest.salutation ?? guest.name,
+            maxAdults: guest.maxAdults,
+            maxChildren: guest.maxChildren,
+          }
+        : null,
       event: { type: event.type, status: event.status, revision: event.revision },
       ...content,
+      functions: content.functions.filter(({ id }) => seen.has(id)),
       people: content.people.map(({ phone, showPhone, ...person }) => ({
         ...person,
         phone: showPhone ? phone : null,
       })),
     };
+  }
+
+  /** Counts a guest opening their link in a browser (the page reports it after loading). */
+  async markOpened(token: string) {
+    const now = new Date();
+    await this.prisma.$executeRaw`
+      UPDATE invite_links
+      SET open_count = open_count + 1,
+          last_opened_at = ${now},
+          first_opened_at = COALESCE(first_opened_at, ${now})
+      WHERE token = ${token} AND revoked_at IS NULL`;
   }
 
   /** Invitations the user owns or helps edit, newest first. */

@@ -1,7 +1,8 @@
 # Invitations: architecture plan
 
-Status: **phase 1 built** (event core: saved invitations, guest links, edit links). Later
-phases are still a proposal. See "Phase 1 as built" at the end for where it differs from this plan. Covers the data model, guest-specific function
+Status: **phases 1 and 2 built** (event core; guests and who sees which function). Later
+phases are still a proposal. See "Phase 1 as built" and "Phase 2 as built" at the end for where
+they differ from this plan. Covers the data model, guest-specific function
 access, invitation formats (animated, one/two-page, card, photo, cartoon, video, AI video),
 API, build phases, edge cases and feature ideas.
 
@@ -1043,3 +1044,56 @@ Mapping from today's editors (done in the web app, `features/invitations/events/
 | Function sub-schedule | One `FunctionScheduleItem` |
 | Photo album link | `Design.customization.galleryUrl` |
 | Card: title, date, time, venue, address, note | Event title, one function named after the occasion, main venue, `story.note` |
+
+## 11. Phase 2 as built
+
+Guests, groups and who sees which function (migration `add_guests`).
+
+- **Tables.** `GuestGroup` (name unique per event), `GroupFunction`, `Guest` (phone unique per
+  event, E.164), `GuestGroupMember`, `GuestFunctionOverride` (`ALLOW` / `DENY`) and `Delivery`.
+  `InviteLink` gained `guestId` / `groupId` and open tracking (`firstOpenedAt`, `lastOpenedAt`,
+  `openCount`). There is no separate RSVP-party table yet; `maxAdults` / `maxChildren` sit on the
+  guest until phase 3 needs more.
+- **The rule**, in one place (`src/events/visibility.ts`), used by the guest page and the host's
+  list:
+
+  ```
+  sees = ALL_INVITEES functions ∪ functions of the viewer's groups ∪ ALLOW − DENY
+  ```
+
+  The open link sees only `ALL_INVITEES` functions; a group link adds that group's functions; a
+  personal link applies the guest's groups and overrides. A guest's page never contains hidden
+  functions, group names, other guests or notes. Personal links add a `viewer` with the greeting
+  and allowed party size.
+- **Stable function ids.** Saving the invitation used to recreate its functions, which would
+  have dropped every group and override. Functions now keep their id: the editors create a UUID
+  for each new function and send it back on every save, `PUT` updates functions by id, removes the
+  ones left out, and never changes a function's audience. An id from another invitation is a 400.
+- **Access** is the same as phase 1: the manage token or an owner's login. Wrong tokens, other
+  events' ids and unknown items are all 404.
+- **Adding guests** takes one guest or a pasted list (up to 500 a request, 2000 an event). A phone
+  number already on the list is skipped and reported, so pasting the same list twice is safe.
+- **New link** revokes a guest's or group's link and issues another, for a link forwarded to the
+  wrong people. Removing a guest or group kills its link at once.
+- **Sent / opened.** "Send on WhatsApp" opens `wa.me` with the personal link and records a
+  `Delivery` (`WHATSAPP_MANUAL`). The guest page reports an open with
+  `POST /api/invites/:token/opened` after it loads in a browser, so WhatsApp's link preview doesn't
+  count as an open.
+- **No functions.** If a link may see no function yet (everything restricted, guest in no group),
+  the page says the hosts will share details soon instead of failing.
+
+Endpoints (all under `/api/events/:id`, manage token or owner):
+
+| Endpoint | What |
+| --- | --- |
+| `GET guests` | Functions with audience, the open link, groups, guests, and what each link sees |
+| `PATCH functions/:functionId` | `{ audience: "ALL_INVITEES" \| "RESTRICTED" }` |
+| `POST groups`, `PATCH groups/:id`, `DELETE groups/:id` | Groups and their functions |
+| `POST groups/:id/new-link` | Replace a group's link |
+| `POST guests` | `{ guests: [...] }`; returns `created` and `skipped` |
+| `PATCH guests/:id`, `DELETE guests/:id` | Change or remove a guest (lists sent replace old ones) |
+| `POST guests/:id/new-link` | Replace a guest's link |
+| `POST guests/:id/sent` | Record a manual send |
+
+The web app's edit page has two tabs: **Invitation** (the editor) and **Guests & links**
+(`features/invitations/events/guests-panel.tsx`).

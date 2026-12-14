@@ -69,6 +69,14 @@ export class ScheduleItemDto {
 }
 
 export class FunctionDto {
+  @ApiPropertyOptional({
+    format: "uuid",
+    description:
+      "Send it back when editing so the function keeps its guest access. A new function may " +
+      "bring its own UUID; leave it out to let the server pick one.",
+  })
+  id?: string;
+
   @ApiProperty({ example: "Mehendi & chai", maxLength: limits.functionName })
   name!: string;
 
