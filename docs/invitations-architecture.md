@@ -1026,7 +1026,11 @@ What phase 1 changed from the plan above, and why.
   the browser and out of server logs and link previews.
 - **Link previews** for saved invitations show only the design artwork, never names or places.
 - **Changing design** after sharing is not possible yet; `PUT` keeps the template.
-- **Deleting** removes the event and everything in it.
+- **Deleting** marks the event deleted: `status` becomes `DELETED` and `deletedAt` records when
+  (migration `soft_delete_events`). Nothing is removed from the database. Guest links, the edit
+  link, guest management and My invitations all treat a deleted event as not found (404), so
+  for hosts and guests it is gone. Deleted events still count towards the rate limit.
+  Create the migration with `npm run prisma:migrate:dev -- --name soft_delete_events`.
 - **Rate limit.** 20 new invitations per client address per hour. Behind the Next.js `/api`
   proxy every request has the Next server's address, so the limit is shared until a trusted
   proxy reports client addresses (`TRUST_PROXY_HOPS`).

@@ -89,6 +89,8 @@ enum EventStatus {
   PUBLISHED
   CANCELLED
   ARCHIVED
+  /// Deleted by the host. The row stays; links, editing and lists treat it as gone.
+  DELETED
 }
 
 enum Side {
@@ -119,6 +121,8 @@ model Event {
   primaryVenue    Venue?      @relation("PrimaryVenue", fields: [primaryVenueId], references: [id], onDelete: SetNull, onUpdate: NoAction)
   createdIp       String?     @map("created_ip") @db.Inet
   publishedAt     DateTime?   @map("published_at") @db.Timestamptz
+  /// When the host deleted it (status DELETED).
+  deletedAt       DateTime?   @map("deleted_at") @db.Timestamptz
   createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
 

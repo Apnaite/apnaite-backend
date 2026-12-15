@@ -130,7 +130,10 @@ export class EventsController {
   @Delete(":id")
   @HttpCode(204)
   @manageHeader
-  @ApiOperation({ summary: "Delete an invitation", description: "Its guest links stop working at once." })
+  @ApiOperation({
+    summary: "Delete an invitation",
+    description: "Marks it DELETED (the row stays in the database). Its links stop working at once.",
+  })
   @ApiNoContentResponse()
   @ApiNotFoundResponse({ type: ErrorDto })
   async remove(@Param("id") id: string, @Req() request: ClientRequest) {

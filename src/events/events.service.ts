@@ -222,8 +222,8 @@ export class EventsService {
    */
   async findEditable(eventId: string, access: Credentials) {
     if (!uuidPattern.test(eventId)) notFound();
-    const event = await this.prisma.event.findUnique({
-      where: { id: eventId },
+    const event = await this.prisma.event.findFirst({
+      where: { id: eventId, status: { not: EventStatus.DELETED } },
       include: {
         ...contentInclude,
         links: { where: { kind: LinkKind.OPEN, revokedAt: null }, orderBy: { createdAt: "asc" }, take: 1 },
@@ -256,7 +256,7 @@ export class EventsService {
   async replace(eventId: string, revision: number, content: EventContent) {
     await this.prisma.$transaction(async (tx) => {
       const { count } = await tx.event.updateMany({
-        where: { id: eventId, revision },
+        where: { id: eventId, revision, status: { not: EventStatus.DELETED } },
         data: {
           title: content.title,
           date: day(content.date),
@@ -279,9 +279,15 @@ export class EventsService {
     });
   }
 
-  /** Deletes the event and everything in it. Its links stop working at once. */
+  /**
+   * Marks the event deleted; nothing is removed from the database. Its links, edit link and
+   * place in My invitations stop working at once, because every lookup skips DELETED events.
+   */
   async remove(eventId: string) {
-    await this.prisma.event.delete({ where: { id: eventId } });
+    await this.prisma.event.updateMany({
+      where: { id: eventId, status: { not: EventStatus.DELETED } },
+      data: { status: EventStatus.DELETED, deletedAt: new Date() },
+    });
   }
 
   /** What a guest sees through a link. Hidden details (phones not shown, tokens, owners) stay out. */
@@ -365,7 +371,7 @@ export class EventsService {
   /** Invitations the user owns or helps edit, newest first. */
   async mine(userId: string) {
     const events = await this.prisma.event.findMany({
-      where: { members: { some: { userId } } },
+      where: { members: { some: { userId } }, status: { not: EventStatus.DELETED } },
       orderBy: { createdAt: "desc" },
       take: 100,
       select: {

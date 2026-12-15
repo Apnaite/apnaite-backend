@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { sessionToken } from "../auth/auth.guard.js";
 import { AuthService } from "../auth/auth.service.js";
-import { MemberRole } from "../generated/prisma/enums.js";
+import { EventStatus, MemberRole } from "../generated/prisma/enums.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { uuidPattern } from "./event-input.js";
 import { tokenMatches } from "./tokens.js";
@@ -53,8 +53,9 @@ export class EventAccess {
   async requireEditable(eventId: string, request: ClientRequest) {
     if (!uuidPattern.test(eventId)) invitationNotFound();
     const credentials = await this.credentials(request);
-    const event = await this.prisma.event.findUnique({
-      where: { id: eventId },
+    // Deleted events stay in the database but can't be opened or changed.
+    const event = await this.prisma.event.findFirst({
+      where: { id: eventId, status: { not: EventStatus.DELETED } },
       select: {
         id: true,
         manageTokenHash: true,
