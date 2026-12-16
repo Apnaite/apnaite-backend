@@ -10,7 +10,15 @@ export class PrismaService extends PrismaClient implements OnApplicationShutdown
     const logger = new Logger(PrismaService.name);
     super({
       adapter: new PrismaPg(
-        { connectionString: databaseUrl(), max: 10, connectionTimeoutMillis: 2000, query_timeout: 5000 },
+        {
+          connectionString: databaseUrl(),
+          // Serverless instances are many and short-lived: each keeps few connections, and a
+          // pooled database URL (Neon's "-pooler" host) shares them.
+          max: process.env.VERCEL ? 3 : 10,
+          // A free Neon database sleeps when idle and takes a moment to wake.
+          connectionTimeoutMillis: process.env.VERCEL ? 10000 : 2000,
+          query_timeout: 5000,
+        },
         { onPoolError: () => logger.warn("An idle PostgreSQL connection closed unexpectedly.") },
       ),
     });

@@ -23,3 +23,9 @@ npm-debug.log*
 
 # Prisma Client, made by `prisma generate`
 src/generated/
+
+.agents
+
+.claude
+
+.windsurf

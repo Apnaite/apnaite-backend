@@ -15,6 +15,6 @@ export class ConsoleOtpSender extends OtpSender {
   private readonly logger = new Logger("OTP");
 
   async send(phone: string, code: string) {
-    this.logger.warn(`Login code for ${maskPhone(phone)}: ${code} (not sent: OTP_DELIVERY=console)`);
+    this.logger.warn(`Login code for ${maskPhone(phone)}: ${code} (not sent: development login)`);
   }
 }

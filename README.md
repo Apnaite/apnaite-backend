@@ -104,25 +104,114 @@ See `.env.example`.
 | `SHADOW_DATABASE_URL` | Optional. Scratch database for `prisma migrate dev`; defaults to `DATABASE_URL` + `_shadow` |
 | `PORT`                | API port, default `3001`                                                                    |
 | `FRONTEND_ORIGINS`    | Comma-separated origins allowed by CORS and CSRF                                            |
-| `OTP_DELIVERY`        | `console`: login codes are printed in the API log (development only)                        |
+| `OTP_DELIVERY`        | `console`: codes printed in the API log (development only). `disabled`: sign-in off, the production default |
+| `DEV_OTP_CODE`        | Development login code, `111111` by default; empty for random codes. Only with `console`    |
 | `COOKIE_SECURE`       | `true` adds the `Secure` flag to the session cookie (default in production)                 |
 | `SWAGGER`             | `true`/`false` to force the docs on or off (default: on except in production)               |
+| `TRUST_PROXY_HOPS`    | Proxies that append the client address to `X-Forwarded-For` (default `0`; see `.env.example`) |
+| `EVENT_CREATE_LIMIT_PER_HOUR` | New invitations allowed per client address per hour (default `20`)                  |
 
 ## Authentication
 
 Phone number + one-time code; the same flow signs up and logs in.
 
-1. `POST /api/auth/otp/request` `{ "phone": "98765 43210" }`: sends a code. In development the
-   code is printed in the API log.
-2. `POST /api/auth/otp/verify` `{ "phone", "code", "name"? }`: creates the account if new and sets
-   the `apnaite_session` cookie (HttpOnly, 30 days).
+1. `POST /api/auth/otp/request` `{ "phone": "98765 43210" }`: "sends" a code.
+2. `POST /api/auth/otp/verify` `{ "phone", "code", "name"? }`: creates the account if new and
+   returns `{ accessToken, tokenType: "Bearer", expiresInSeconds, user, isNewUser, needsName }`.
+   It also sets the same token as the `apnaite_session` cookie (HttpOnly, 30 days).
 3. `GET /api/auth/me`, `PATCH /api/auth/me` `{ "name" }`, `POST /api/auth/logout`,
    `POST /api/auth/logout-all`.
 
-From the frontend, call the API with `fetch(url, { credentials: "include" })`, and use the same
-host name for both (`localhost` with `localhost`), or the browser won't send the cookie.
+### Development login
+
+No SMS provider (Firebase) is set up yet, so in development **every code is `111111`**
+(`DEV_OTP_CODE`). Any valid mobile number works:
+
+```bash
+curl -X POST http://127.0.0.1:3001/api/auth/otp/request \
+  -H 'Content-Type: application/json' -d '{"phone":"9876543210"}'
+
+curl -X POST http://127.0.0.1:3001/api/auth/otp/verify \
+  -H 'Content-Type: application/json' -d '{"phone":"9876543210","code":"111111"}'
+
+curl http://127.0.0.1:3001/api/auth/me -H 'Authorization: Bearer <accessToken>'
+```
+
+In Swagger, run the two calls, then paste `accessToken` into **Authorize → bearer**. You can ask
+for a new code for the same number every 30 seconds. The server refuses to start with
+`NODE_ENV=production` until a real provider replaces the development login.
+
+### Sending the token
+
+- **Postman, Swagger, mobile apps:** header `Authorization: Bearer <accessToken>`.
+- **Browser (Next.js):** nothing to do: call the API with `fetch(url, { credentials: "include" })`
+  and the cookie is sent. Use the same host name for both (`localhost` with `localhost`), or the
+  browser won't send it. Prefer the cookie over keeping the token in `localStorage`.
+
+A request with a Bearer header uses it; otherwise the cookie is used.
 
 Protect a route with `@UseGuards(AuthGuard)` and read the user with `@CurrentAuth()`.
+
+## Invitations
+
+The full plan is in [docs/invitations-architecture.md](docs/invitations-architecture.md). Phases 1
+and 2 are built: invitations are saved on the server, guests open a short link, hosts edit or
+delete them without an account, and hosts choose which guests see which function.
+
+| Endpoint | Who | What |
+| --- | --- | --- |
+| `GET /api/templates` | anyone | The designs an invitation can use |
+| `POST /api/events` | anyone | Create an invitation. Returns `linkToken` (guests open `/i/<linkToken>`) and `manageToken`, shown once |
+| `GET /api/invites/:linkToken` | anyone with the link | What guests see; phone numbers only where `showPhone` is true |
+| `GET /api/events/:id` | manage token or owner | Load for editing, with `revision` |
+| `PUT /api/events/:id` | manage token or owner | Replace the content; send the `revision` you loaded (a newer one gives 409) |
+| `DELETE /api/events/:id` | manage token or owner | Delete it; its links stop working at once |
+| `GET /api/events/mine` | logged in | Invitations the user created while logged in |
+| `GET /api/events/:id/guests` | manage token or owner | Guest list, groups, and which functions each link shows |
+| `PATCH /api/events/:id/functions/:functionId` | manage token or owner | `audience`: everyone, or only chosen groups and guests |
+| `POST`/`PATCH`/`DELETE /api/events/:id/groups…` | manage token or owner | Groups and their functions; `…/new-link` replaces a group's link |
+| `POST`/`PATCH`/`DELETE /api/events/:id/guests…` | manage token or owner | Guests (paste many at once), overrides, `…/new-link`, `…/sent` |
+| `POST /api/invites/:linkToken/opened` | the guest page | Counts an open (sent by the page after it loads, so link previews don't count) |
+
+- Send the manage token in the `X-Manage-Token` header. Only its SHA-256 hash is stored.
+- An event holds the facts (people, venues, functions with their own date, time, place and dress
+  code); a design shows them with a template. The template catalog lives in
+  `src/events/templates.ts` and is copied to the `templates` table when the API starts.
+- Function dates and times are wall-clock values in the event's time zone (`Asia/Kolkata` by
+  default), so 5:30 pm stays 5:30 pm wherever the guest is.
+- Unknown events and wrong tokens get the same 404, so links can't be probed.
+- Who sees a function: `ALL_INVITEES` functions, plus the functions of the guest's groups, plus
+  `ALLOW` overrides, minus `DENY` overrides (`src/events/visibility.ts`). Guests only ever receive
+  the functions they may see.
+
+## Deploy on Vercel (with Neon)
+
+The API runs as one Vercel Function (Vercel detects NestJS from `src/main.ts`). `vercel.json`
+puts it in Singapore (`sin1`), next to the Neon database. `postinstall` generates the Prisma
+client during the Vercel build.
+
+1. **Database migrations** run from your machine, never during a Vercel build (preview builds
+   would change the live database). Put Neon's URLs in `backend/.env.neon` (git-ignored):
+   `DATABASE_URL` = pooled URL (`-pooler` host), `DIRECT_URL` = direct URL. Then:
+
+   ```bash
+   npm run prisma:migrate:neon
+   ```
+
+2. **Vercel project**: import the `apnaite-backend` repository, Root Directory = this folder,
+   Framework = NestJS. No build command or output directory.
+3. **Environment variables** on the Vercel project:
+
+   | Variable           | Value                                                       |
+   | ------------------ | ----------------------------------------------------------- |
+   | `DATABASE_URL`     | Neon **pooled** URL                                          |
+   | `FRONTEND_ORIGINS` | The website's address, e.g. `https://apnaite.vercel.app`    |
+   | `NODE_ENV`         | `production`                                                |
+
+   Sign-in stays off (`OTP_DELIVERY=disabled`) until an SMS or WhatsApp provider is added;
+   creating, editing and sharing invitations work without it. Swagger is off.
+4. **Website**: on the web project, set `APNAITE_API_ORIGIN` to the API's Vercel address and
+   redeploy. The browser keeps talking only to the website, which forwards `/api`.
 
 ## Project layout
 
@@ -136,5 +225,7 @@ src/
   config.ts           reads and checks environment variables
   prisma/             PrismaService (inject it anywhere)
   auth/               phone OTP sign up / log in, sessions, AuthGuard
+  events/             invitations: templates, events, guest links (see docs/)
+  client-ip.ts        the client address for rate limits, behind proxies
   generated/prisma/   Prisma Client (generated, not committed)
 ```
