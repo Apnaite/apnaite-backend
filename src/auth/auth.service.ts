@@ -4,6 +4,7 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { authConfig } from "../config.js";
 import type { User as UserRecord } from "../generated/prisma/client.js";
@@ -51,6 +52,7 @@ function tooManyRequests(message: string, retryAfterSeconds: number) {
 export class AuthService {
   /** Fixed development code (DEV_OTP_CODE, 111111 by default), or null for random codes. */
   private readonly devOtpCode = authConfig().devOtpCode;
+  private readonly signInEnabled = authConfig().delivery !== "disabled";
 
   constructor(
     private readonly prisma: PrismaService,
@@ -59,6 +61,9 @@ export class AuthService {
 
   /** Sends a new login code to `phone`. The same call serves sign up and log in. */
   async requestCode(phone: string, ip: string | null) {
+    if (!this.signInEnabled) {
+      throw new ServiceUnavailableException("Sign-in isn't available yet. Invitations work without it.");
+    }
     const code =
       this.devOtpCode ??
       randomInt(0, 10 ** otpLength)

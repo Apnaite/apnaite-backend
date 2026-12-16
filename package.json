@@ -7,10 +7,12 @@
     "dev": "prisma generate && tsc-watch --onSuccess \"npm run start\"",
     "build": "prisma generate && tsc",
     "start": "node --env-file-if-exists=.env dist/main.js",
+    "postinstall": "prisma generate",
     "prisma:generate": "prisma generate",
     "prisma:migrate:create": "prisma migrate dev --create-only",
     "prisma:migrate:dev": "prisma migrate dev",
     "prisma:migrate:deploy": "prisma migrate deploy",
+    "prisma:migrate:neon": "sh -c 'set -a && . ./.env.neon && set +a && DATABASE_URL=\"$DIRECT_URL\" prisma migrate deploy'",
     "prisma:migrate:status": "prisma migrate status",
     "prisma:studio": "prisma studio",
     "prisma:migrate:reset": "prisma migrate reset"

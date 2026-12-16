@@ -39,4 +39,6 @@ if (docsEnabled()) {
   });
 }
 
-await app.listen(port, "127.0.0.1");
+// Locally only this machine may connect. On Vercel the platform routes requests to the port.
+if (process.env.VERCEL) await app.listen(port);
+else await app.listen(port, "127.0.0.1");

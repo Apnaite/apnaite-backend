@@ -104,8 +104,8 @@ See `.env.example`.
 | `SHADOW_DATABASE_URL` | Optional. Scratch database for `prisma migrate dev`; defaults to `DATABASE_URL` + `_shadow` |
 | `PORT`                | API port, default `3001`                                                                    |
 | `FRONTEND_ORIGINS`    | Comma-separated origins allowed by CORS and CSRF                                            |
-| `OTP_DELIVERY`        | `console`: login codes are printed in the API log (development only)                        |
-| `DEV_OTP_CODE`        | Development login code, `111111` by default; empty for random codes. Refused in production  |
+| `OTP_DELIVERY`        | `console`: codes printed in the API log (development only). `disabled`: sign-in off, the production default |
+| `DEV_OTP_CODE`        | Development login code, `111111` by default; empty for random codes. Only with `console`    |
 | `COOKIE_SECURE`       | `true` adds the `Secure` flag to the session cookie (default in production)                 |
 | `SWAGGER`             | `true`/`false` to force the docs on or off (default: on except in production)               |
 | `TRUST_PROXY_HOPS`    | Proxies that append the client address to `X-Forwarded-For` (default `0`; see `.env.example`) |
@@ -183,6 +183,35 @@ delete them without an account, and hosts choose which guests see which function
 - Who sees a function: `ALL_INVITEES` functions, plus the functions of the guest's groups, plus
   `ALLOW` overrides, minus `DENY` overrides (`src/events/visibility.ts`). Guests only ever receive
   the functions they may see.
+
+## Deploy on Vercel (with Neon)
+
+The API runs as one Vercel Function (Vercel detects NestJS from `src/main.ts`). `vercel.json`
+puts it in Singapore (`sin1`), next to the Neon database. `postinstall` generates the Prisma
+client during the Vercel build.
+
+1. **Database migrations** run from your machine, never during a Vercel build (preview builds
+   would change the live database). Put Neon's URLs in `backend/.env.neon` (git-ignored):
+   `DATABASE_URL` = pooled URL (`-pooler` host), `DIRECT_URL` = direct URL. Then:
+
+   ```bash
+   npm run prisma:migrate:neon
+   ```
+
+2. **Vercel project**: import the `apnaite-backend` repository, Root Directory = this folder,
+   Framework = NestJS. No build command or output directory.
+3. **Environment variables** on the Vercel project:
+
+   | Variable           | Value                                                       |
+   | ------------------ | ----------------------------------------------------------- |
+   | `DATABASE_URL`     | Neon **pooled** URL                                          |
+   | `FRONTEND_ORIGINS` | The website's address, e.g. `https://apnaite.vercel.app`    |
+   | `NODE_ENV`         | `production`                                                |
+
+   Sign-in stays off (`OTP_DELIVERY=disabled`) until an SMS or WhatsApp provider is added;
+   creating, editing and sharing invitations work without it. Swagger is off.
+4. **Website**: on the web project, set `APNAITE_API_ORIGIN` to the API's Vercel address and
+   redeploy. The browser keeps talking only to the website, which forwards `/api`.
 
 ## Project layout
 

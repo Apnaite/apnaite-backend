@@ -33,19 +33,21 @@ export function httpConfig() {
 const isProduction = process.env.NODE_ENV === "production";
 
 export function authConfig() {
-  const delivery = process.env.OTP_DELIVERY ?? (isProduction ? "" : "console");
-  if (delivery !== "console") {
-    throw new Error('OTP_DELIVERY must be "console". No SMS or WhatsApp provider is set up yet.');
+  // "disabled": no way to send codes yet, so sign-in answers 503 while invitations keep working.
+  // The default in production until an SMS or WhatsApp provider is set up.
+  const delivery = process.env.OTP_DELIVERY || (isProduction ? "disabled" : "console");
+  if (delivery !== "console" && delivery !== "disabled") {
+    throw new Error('OTP_DELIVERY must be "console" or "disabled". No SMS or WhatsApp provider is set up yet.');
   }
-  if (isProduction) {
+  if (isProduction && delivery === "console") {
     throw new Error(
-      "OTP_DELIVERY=console prints login codes in the server log. Set up an SMS or WhatsApp provider before running in production.",
+      "OTP_DELIVERY=console prints login codes in the server log. Use OTP_DELIVERY=disabled in production until an SMS or WhatsApp provider is set up.",
     );
   }
 
   // Development login: every code is this value, so no SMS is needed. Set DEV_OTP_CODE= (empty)
-  // to get random codes, printed in the API log. Never allowed in production (checked above).
-  const devOtpCode = process.env.DEV_OTP_CODE ?? "111111";
+  // to get random codes, printed in the API log. Only used with OTP_DELIVERY=console.
+  const devOtpCode = delivery === "console" ? (process.env.DEV_OTP_CODE ?? "111111") : "";
   if (devOtpCode && !/^\d{6}$/.test(devOtpCode)) {
     throw new Error("DEV_OTP_CODE must be 6 digits, or empty for random codes.");
   }

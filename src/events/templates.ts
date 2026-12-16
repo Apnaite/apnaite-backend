@@ -95,6 +95,15 @@ export function findTemplate(id: unknown) {
   return typeof id === "string" ? (byId.get(id) ?? null) : null;
 }
 
+/** JSON with object keys sorted: Postgres jsonb stores keys in its own order. */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
+      : item,
+  );
+}
+
 /** Copies the catalog into the templates table when the API starts. */
 @Injectable()
 export class TemplateSync implements OnModuleInit {
@@ -104,17 +113,34 @@ export class TemplateSync implements OnModuleInit {
 
   async onModuleInit() {
     const ids = templateCatalog.map(({ id }) => id);
-    await this.prisma.$transaction([
-      ...templateCatalog.map(({ rules, ...template }) => {
-        const data = { ...template, capabilities: { ...rules }, status: TemplateStatus.ACTIVE };
-        return this.prisma.template.upsert({ where: { id: template.id }, create: data, update: data });
-      }),
-      // Templates removed from the catalog stay readable for existing invitations.
-      this.prisma.template.updateMany({
-        where: { id: { notIn: ids }, status: TemplateStatus.ACTIVE },
-        data: { status: TemplateStatus.HIDDEN },
-      }),
-    ]);
-    this.logger.log(`${ids.length} invitation templates ready`);
+    // Runs on every start, which on Vercel is every cold start: read once, then write only what
+    // changed, so an unchanged catalog costs one query.
+    const stored = new Map(
+      (await this.prisma.template.findMany()).map((row) => [row.id, row]),
+    );
+    const writes = templateCatalog.flatMap(({ rules, ...template }) => {
+      const data = { ...template, capabilities: { ...rules }, status: TemplateStatus.ACTIVE };
+      const row = stored.get(template.id);
+      const same =
+        row !== undefined &&
+        (Object.keys(data) as (keyof typeof data)[]).every(
+          (key) => stableJson(row[key]) === stableJson(data[key]),
+        );
+      return same ? [] : [this.prisma.template.upsert({ where: { id: template.id }, create: data, update: data })];
+    });
+    // Templates removed from the catalog stay readable for existing invitations.
+    const removed = [...stored.values()].some(
+      (row) => row.status === TemplateStatus.ACTIVE && !ids.includes(row.id),
+    );
+    if (writes.length || removed) {
+      await this.prisma.$transaction([
+        ...writes,
+        this.prisma.template.updateMany({
+          where: { id: { notIn: ids }, status: TemplateStatus.ACTIVE },
+          data: { status: TemplateStatus.HIDDEN },
+        }),
+      ]);
+    }
+    this.logger.log(`${ids.length} invitation templates ready (${writes.length} updated)`);
   }
 }
