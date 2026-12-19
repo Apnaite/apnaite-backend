@@ -27,6 +27,7 @@ import {
 } from "@nestjs/swagger";
 import { authConfig } from "../config.js";
 import {
+  AnonymousResponseDto,
   ErrorDto,
   RequestCodeDto,
   RequestCodeResponseDto,
@@ -35,8 +36,19 @@ import {
   VerifyCodeDto,
   VerifyCodeResponseDto,
 } from "./auth.dto.js";
-import { AuthGuard, type AuthContext, CurrentAuth, sessionCookie } from "./auth.guard.js";
-import { AuthService, otpLength, sessionTtlSeconds } from "./auth.service.js";
+import {
+  AuthGuard,
+  type AuthContext,
+  CurrentAuth,
+  sessionCookie,
+  sessionToken,
+} from "./auth.guard.js";
+import {
+  anonymousSessionTtlSeconds,
+  AuthService,
+  otpLength,
+  sessionTtlSeconds,
+} from "./auth.service.js";
 import { clientIp } from "../client-ip.js";
 import { normalizePhone } from "./phone.js";
 
@@ -114,7 +126,9 @@ export class AuthController {
     description:
       "Returns `accessToken` and also sets it as the `apnaite_session` cookie (HttpOnly, 30 days). " +
       "Browsers can rely on the cookie; Postman, Swagger and mobile apps send " +
-      "`Authorization: Bearer <accessToken>`.",
+      "`Authorization: Bearer <accessToken>`. Sent with an anonymous session, that account " +
+      "becomes this one, or its drafts and invitations move into it when the phone already " +
+      "has an account.",
   })
   @ApiBody({ type: VerifyCodeDto })
   @ApiOkResponse({ type: VerifyCodeResponseDto })
@@ -132,10 +146,15 @@ export class AuthController {
     }
     const name = nameField(input, false);
 
-    const { token, user, isNewUser } = await this.auth.verifyCode(phone, code, name, {
-      ip: clientIp(request),
-      userAgent: header(request, "user-agent"),
-    });
+    // An anonymous visitor signing in keeps what they made: see AuthService.verifyCode.
+    const visitor = await this.currentSession(request);
+    const { token, user, isNewUser } = await this.auth.verifyCode(
+      phone,
+      code,
+      name,
+      { ip: clientIp(request), userAgent: header(request, "user-agent") },
+      visitor?.user.id ?? null,
+    );
     this.adapterHost.httpAdapter.setCookie(response, sessionCookie, token, {
       ...this.cookieOptions,
       maxAge: sessionTtlSeconds,
@@ -148,6 +167,47 @@ export class AuthController {
       isNewUser,
       needsName: !user.name,
     };
+  }
+
+  /**
+   * For visitors who have not signed in: an account without a phone, made the first time they
+   * save something. It uses the same cookie and bearer token as a login.
+   */
+  @Post("anonymous")
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "Start an anonymous account, or return the one already signed in",
+    description:
+      "Called by the web app on a visitor's first save. With a valid session it changes " +
+      "nothing and returns that user. Otherwise it creates a user of type ANONYMOUS and sets " +
+      "the `apnaite_session` cookie for a year.",
+  })
+  @ApiOkResponse({ type: AnonymousResponseDto })
+  @ApiTooManyRequestsResponse({ description: "Too many new accounts from one network.", type: ErrorDto })
+  async anonymous(@Req() request: ClientRequest, @Res({ passthrough: true }) response: unknown) {
+    const current = await this.currentSession(request);
+    if (current) return { user: current.user, created: false };
+
+    const { token, user } = await this.auth.startAnonymous({
+      ip: clientIp(request),
+      userAgent: header(request, "user-agent"),
+    });
+    this.adapterHost.httpAdapter.setCookie(response, sessionCookie, token, {
+      ...this.cookieOptions,
+      maxAge: anonymousSessionTtlSeconds,
+    });
+    return {
+      user,
+      created: true,
+      accessToken: token,
+      tokenType: "Bearer",
+      expiresInSeconds: anonymousSessionTtlSeconds,
+    };
+  }
+
+  private async currentSession(request: ClientRequest) {
+    const token = sessionToken(request.headers);
+    return token ? this.auth.authenticate(token) : null;
   }
 
   @Get("me")

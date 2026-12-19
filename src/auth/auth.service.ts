@@ -7,7 +7,8 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { authConfig } from "../config.js";
-import type { User as UserRecord } from "../generated/prisma/client.js";
+import type { Prisma, User as UserRecord } from "../generated/prisma/client.js";
+import { UserType } from "../generated/prisma/enums.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { OtpSender } from "./otp-sender.js";
 
@@ -18,19 +19,79 @@ const resendCooldownSeconds = 30;
 const maxCodesPerPhonePerHour = 5;
 const maxCodesPerIpPerHour = 20;
 export const sessionTtlSeconds = 30 * 24 * 60 * 60;
+/**
+ * An anonymous account exists only as this session, so it lasts a year: when it ends, nobody
+ * can reach the account again.
+ */
+export const anonymousSessionTtlSeconds = 365 * 24 * 60 * 60;
+
+type Tx = Prisma.TransactionClient;
+type SessionMeta = { ip: string | null; userAgent: string | null };
+
+/**
+ * ANONYMOUS_USER_LIMIT_PER_HOUR: anonymous accounts one network address may start in an hour.
+ * High by default, because mobile networks put many people behind one address.
+ */
+export function anonymousLimitPerHour() {
+  const value = Number(process.env.ANONYMOUS_USER_LIMIT_PER_HOUR ?? "200");
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error("ANONYMOUS_USER_LIMIT_PER_HOUR must be a whole number above 0.");
+  }
+  return value;
+}
 /** How stale `last_seen_at` may get before a request updates it, to avoid a write per request. */
 const lastSeenPrecisionMs = 5 * 60 * 1000;
 
 /** What the API returns about a user. */
 export interface User {
   id: string;
-  phone: string;
+  type: UserType;
+  /** Null for an anonymous user. */
+  phone: string | null;
   name: string | null;
   createdAt: Date;
 }
 
-function toUser({ id, phone, name, createdAt }: UserRecord): User {
-  return { id, phone, name, createdAt };
+function toUser({ id, type, phone, name, createdAt }: UserRecord): User {
+  return { id, type, phone, name, createdAt };
+}
+
+function openSession(tx: Tx, userId: string, token: string, meta: SessionMeta, ttlSeconds: number) {
+  return tx.session.create({
+    data: {
+      userId,
+      tokenHash: sha256(token),
+      userAgent: meta.userAgent?.slice(0, 300) ?? null,
+      ip: meta.ip,
+      expiresAt: secondsFromNow(ttlSeconds),
+    },
+  });
+}
+
+/**
+ * Moves everything an anonymous user made into the account they just signed in to, then
+ * removes the anonymous user. Where both have a draft for one design, the newer one is kept.
+ */
+async function mergeUsers(tx: Tx, fromId: string, toId: string) {
+  await tx.$executeRaw`
+    UPDATE event_members SET user_id = ${toId}::uuid
+    WHERE user_id = ${fromId}::uuid
+      AND event_id NOT IN (SELECT event_id FROM event_members WHERE user_id = ${toId}::uuid)`;
+  await tx.$executeRaw`
+    DELETE FROM drafts kept USING drafts moved
+    WHERE kept.user_id = ${toId}::uuid AND moved.user_id = ${fromId}::uuid
+      AND moved.template_id = kept.template_id AND moved.updated_at > kept.updated_at`;
+  await tx.$executeRaw`
+    UPDATE drafts SET user_id = ${toId}::uuid
+    WHERE user_id = ${fromId}::uuid
+      AND template_id NOT IN (SELECT template_id FROM drafts WHERE user_id = ${toId}::uuid)`;
+  await tx.$executeRaw`
+    INSERT INTO template_views (user_id, template_id, viewed_at)
+    SELECT ${toId}::uuid, template_id, viewed_at FROM template_views WHERE user_id = ${fromId}::uuid
+    ON CONFLICT (user_id, template_id)
+    DO UPDATE SET viewed_at = GREATEST(template_views.viewed_at, EXCLUDED.viewed_at)`;
+  // Takes the anonymous user's sessions and anything not moved with it.
+  await tx.user.delete({ where: { id: fromId } });
 }
 
 function sha256(value: string) {
@@ -53,6 +114,7 @@ export class AuthService {
   /** Fixed development code (DEV_OTP_CODE, 111111 by default), or null for random codes. */
   private readonly devOtpCode = authConfig().devOtpCode;
   private readonly signInEnabled = authConfig().delivery !== "disabled";
+  private readonly anonymousLimit = anonymousLimitPerHour();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -121,14 +183,53 @@ export class AuthService {
   }
 
   /**
+   * Starts an account for a visitor who has not signed in: a user with no phone and a session,
+   * so what they make (drafts, invitations) has an owner and shows in their dashboard.
+   */
+  async startAnonymous(meta: SessionMeta) {
+    const now = new Date();
+    if (meta.ip) {
+      const hourAgo = new Date(now.getTime() - 60 * 60 * 1000);
+      const recent = await this.prisma.user.count({
+        where: { type: UserType.ANONYMOUS, createdIp: meta.ip, createdAt: { gt: hourAgo } },
+      });
+      if (recent >= this.anonymousLimit) {
+        throw tooManyRequests("Too many new visitors from this network. Try again in an hour.", 3600);
+      }
+    }
+    // Anonymous users whose every session has ended can never be reached again. Those who
+    // published nothing are removed, with their drafts.
+    await this.prisma.user.deleteMany({
+      where: {
+        type: UserType.ANONYMOUS,
+        memberships: { none: {} },
+        sessions: { none: { revokedAt: null, expiresAt: { gt: now } } },
+      },
+    });
+
+    const token = randomBytes(32).toString("base64url");
+    const user = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({ data: { type: UserType.ANONYMOUS, createdIp: meta.ip } });
+      await openSession(tx, created.id, token, meta, anonymousSessionTtlSeconds);
+      return created;
+    });
+    return { token, user: toUser(user) };
+  }
+
+  /**
    * Checks the code. On success, creates the account if this phone is new (sign up), opens
    * a session and returns its token, which goes only into the cookie.
+   *
+   * `visitorId` is the user the request was already signed in as. When that user is anonymous,
+   * it becomes the registered account (new phone) or is merged into it (known phone), so
+   * nothing the visitor made is lost.
    */
   async verifyCode(
     phone: string,
     code: string,
     name: string | null,
-    meta: { ip: string | null; userAgent: string | null },
+    meta: SessionMeta,
+    visitorId: string | null = null,
   ) {
     const challenge = await this.prisma.otpChallenge.findFirst({
       where: { phone, consumedAt: null, expiresAt: { gt: new Date() } },
@@ -163,18 +264,29 @@ export class AuthService {
       }
 
       const existing = await tx.user.findUnique({ where: { phone } });
-      const user =
-        existing ?? (await tx.user.create({ data: { phone, name, phoneVerifiedAt: new Date() } }));
+      const visitor = visitorId
+        ? await tx.user.findFirst({ where: { id: visitorId, type: UserType.ANONYMOUS } })
+        : null;
+      const registered = { type: UserType.REGISTERED, phone, phoneVerifiedAt: new Date() };
+      let user: UserRecord;
+      if (existing) {
+        user = existing;
+        if (visitor) await mergeUsers(tx, visitor.id, existing.id);
+      } else if (visitor) {
+        // The year-long anonymous session ends; the session below replaces it.
+        await tx.session.updateMany({
+          where: { userId: visitor.id, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+        user = await tx.user.update({
+          where: { id: visitor.id },
+          data: { ...registered, name: name ?? visitor.name },
+        });
+      } else {
+        user = await tx.user.create({ data: { ...registered, name } });
+      }
 
-      await tx.session.create({
-        data: {
-          userId: user.id,
-          tokenHash: sha256(token),
-          userAgent: meta.userAgent?.slice(0, 300) ?? null,
-          ip: meta.ip,
-          expiresAt: secondsFromNow(sessionTtlSeconds),
-        },
-      });
+      await openSession(tx, user.id, token, meta, sessionTtlSeconds);
       return { token, user: toUser(user), isNewUser: !existing };
     });
   }

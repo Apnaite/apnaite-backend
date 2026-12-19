@@ -4,6 +4,7 @@ import { NodeAdapter } from "@nestjs/platform-node";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { AppModule } from "./app.module.js";
 import { sessionCookie } from "./auth/auth.guard.js";
+import { anonymousLimitPerHour } from "./auth/auth.service.js";
 import { authConfig, docsEnabled, httpConfig } from "./config.js";
 import { trustedProxyHops } from "./client-ip.js";
 import { createLimitPerHour } from "./events/events.service.js";
@@ -14,6 +15,7 @@ async function bootstrap() {
   authConfig(); // Fails fast on a bad auth setup instead of on the first login.
   trustedProxyHops();
   createLimitPerHour();
+  anonymousLimitPerHour();
   const app = await NestFactory.create(AppModule, new NodeAdapter());
   app.setGlobalPrefix("api");
   // credentials: the browser sends the session cookie with fetch(..., { credentials: "include" }).

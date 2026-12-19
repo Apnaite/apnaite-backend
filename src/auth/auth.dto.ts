@@ -3,6 +3,7 @@
  * checks every field itself (see auth.controller.ts), so these classes only describe them.
  */
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { UserType } from "../generated/prisma/enums.js";
 
 export class RequestCodeDto {
   @ApiProperty({
@@ -51,8 +52,14 @@ export class UserDto {
   @ApiProperty({ format: "uuid" })
   id!: string;
 
-  @ApiProperty({ example: "+919876543210" })
-  phone!: string;
+  @ApiProperty({
+    enum: UserType,
+    description: "ANONYMOUS: made on a visitor's first save, no phone yet.",
+  })
+  type!: UserType;
+
+  @ApiProperty({ type: String, example: "+919876543210", nullable: true, description: "Null when ANONYMOUS." })
+  phone!: string | null;
 
   @ApiProperty({ type: String, nullable: true, example: "Ira Sharma" })
   name!: string | null;
@@ -84,6 +91,20 @@ export class VerifyCodeResponseDto extends UserResponseDto {
 
   @ApiProperty({ description: "True when the app should ask for a name (PATCH /auth/me)." })
   needsName!: boolean;
+}
+
+export class AnonymousResponseDto extends UserResponseDto {
+  @ApiProperty({ description: "False when the request already had a session: nothing was created." })
+  created!: boolean;
+
+  @ApiPropertyOptional({ description: "Only when created. Same use as after /auth/otp/verify." })
+  accessToken?: string;
+
+  @ApiPropertyOptional({ example: "Bearer" })
+  tokenType?: "Bearer";
+
+  @ApiPropertyOptional({ description: "Seconds until the token expires (one year).", example: 31536000 })
+  expiresInSeconds?: number;
 }
 
 export class ErrorDto {
