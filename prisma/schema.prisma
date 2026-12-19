@@ -12,18 +12,32 @@ datasource db {
   provider = "postgresql"
 }
 
-/// A host who signed up with their phone number.
+enum UserType {
+  /// Made silently on a visitor's first save. No phone: the account lives in one browser's
+  /// session until the visitor signs in, which turns this same row into a REGISTERED one.
+  ANONYMOUS
+  /// Signed up with a phone number.
+  REGISTERED
+}
+
+/// A host. REGISTERED hosts signed up with their phone; ANONYMOUS ones have not yet.
 model User {
   id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  /// E.164, for example +919876543210
-  phone           String        @unique
+  type            UserType      @default(REGISTERED)
+  /// E.164, for example +919876543210. Null for ANONYMOUS users.
+  phone           String?       @unique
   name            String?
-  phoneVerifiedAt DateTime      @map("phone_verified_at") @db.Timestamptz
+  phoneVerifiedAt DateTime?     @map("phone_verified_at") @db.Timestamptz
+  /// ANONYMOUS users: where the account was started from, for the hourly limit.
+  createdIp       String?       @map("created_ip") @db.Inet
   createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
   sessions        Session[]
   memberships     EventMember[]
+  drafts          Draft[]
+  templateViews   TemplateView[]
 
+  @@index([createdIp, createdAt(sort: Desc)], map: "users_created_ip_idx")
   @@map("users")
 }
 
@@ -320,6 +334,8 @@ model Template {
   updatedAt    DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
 
   designs Design[]
+  drafts  Draft[]
+  views   TemplateView[]
 
   @@map("templates")
 }
@@ -509,4 +525,40 @@ model Delivery {
   @@index([guestId, createdAt(sort: Desc)], map: "deliveries_guest_idx")
   @@index([eventId], map: "deliveries_event_idx")
   @@map("deliveries")
+}
+
+// ---------------------------------------------------------------------------------------------
+// The host's dashboard: what they started filling in and which designs they looked at.
+// ---------------------------------------------------------------------------------------------
+
+/// Details a signed-in host typed into an editor but has not published yet. One per design.
+/// Publishing an invitation with that design removes it.
+model Draft {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  templateId String   @map("template_id")
+  template   Template @relation(fields: [templateId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  /// Shown in the dashboard: "Ira & Dhruv". Null until a name is typed.
+  title      String?
+  /// The editor's fields exactly as typed. Unchecked: the editor reads it back defensively.
+  details    Json
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@unique([userId, templateId], map: "drafts_user_template_key")
+  @@map("drafts")
+}
+
+/// A design a signed-in user opened (its sample or its editor). One row per user and design.
+model TemplateView {
+  userId     String   @map("user_id") @db.Uuid
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  templateId String   @map("template_id")
+  template   Template @relation(fields: [templateId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  viewedAt   DateTime @default(now()) @map("viewed_at") @db.Timestamptz
+
+  @@id([userId, templateId])
+  @@index([userId, viewedAt(sort: Desc)], map: "template_views_user_viewed_idx")
+  @@map("template_views")
 }

@@ -206,6 +206,8 @@ export class EventsService {
             select: { id: true },
           });
           await writeContent(tx, event.id, content);
+          // The draft the host was filling in for this design is now this invitation.
+          if (userId) await tx.draft.deleteMany({ where: { userId, templateId: template.id } });
           return event.id;
         });
         return { eventId, manageToken, linkToken, revision: 1 };

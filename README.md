@@ -110,6 +110,7 @@ See `.env.example`.
 | `SWAGGER`             | `true`/`false` to force the docs on or off (default: on except in production)               |
 | `TRUST_PROXY_HOPS`    | Proxies that append the client address to `X-Forwarded-For` (default `0`; see `.env.example`) |
 | `EVENT_CREATE_LIMIT_PER_HOUR` | New invitations allowed per client address per hour (default `20`)                  |
+| `ANONYMOUS_USER_LIMIT_PER_HOUR` | Anonymous accounts (made on a visitor's first save) one client address may start per hour (default `200`) |
 
 ## Authentication
 
