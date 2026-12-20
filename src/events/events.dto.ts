@@ -13,7 +13,7 @@ import {
   MemberRole,
   PersonRole,
 } from "../generated/prisma/enums.js";
-import { limits } from "./event-input.js";
+import { limits, musicChoices } from "./event-input.js";
 
 export class VenueDto {
   @ApiProperty({ example: "The Champa Pavilion", maxLength: limits.venueName })
@@ -124,6 +124,12 @@ export class StoryDto {
 export class CustomizationDto {
   @ApiPropertyOptional({ example: "https://photos.app.goo.gl/xyz", description: "Animated designs only." })
   galleryUrl?: string;
+
+  @ApiPropertyOptional({
+    enum: musicChoices,
+    description: "Animated designs only. Omit for the design default or use none for silence.",
+  })
+  music?: (typeof musicChoices)[number];
 }
 
 export class EventContentDto {
