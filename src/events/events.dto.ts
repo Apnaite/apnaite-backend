@@ -13,7 +13,7 @@ import {
   MemberRole,
   PersonRole,
 } from "../generated/prisma/enums.js";
-import { limits, musicChoices } from "./event-input.js";
+import { limits } from "./event-input.js";
 
 export class VenueDto {
   @ApiProperty({ example: "The Champa Pavilion", maxLength: limits.venueName })
@@ -126,10 +126,11 @@ export class CustomizationDto {
   galleryUrl?: string;
 
   @ApiPropertyOptional({
-    enum: musicChoices,
-    description: "Animated designs only. Omit for the design default or use none for silence.",
+    example: "mogra",
+    maxLength: limits.music,
+    description: "Track slug from this template or none for silence. Omit to pin the default on creation or keep the saved music on edit.",
   })
-  music?: (typeof musicChoices)[number];
+  music?: string;
 }
 
 export class EventContentDto {
@@ -193,7 +194,33 @@ export class FunctionViewDto extends FunctionDto {
   statusNote!: string | null;
 }
 
+export class AudioTrackDto {
+  @ApiProperty({ format: "uuid" })
+  id!: string;
+
+  @ApiProperty({ example: "mogra" })
+  slug!: string;
+
+  @ApiProperty({ example: "Mogra" })
+  title!: string;
+
+  @ApiProperty({ example: "/music/mogra.mp3" })
+  url!: string;
+
+  @ApiProperty({ example: 49, minimum: 1 })
+  durationSeconds!: number;
+
+  @ApiProperty()
+  isDefault!: boolean;
+
+  @ApiProperty()
+  isVisible!: boolean;
+}
+
 export class ManagedEventDto extends EventContentDto {
+  @ApiProperty({ type: [AudioTrackDto], description: "Available choices plus the saved track, even if retired." })
+  audioTracks!: AudioTrackDto[];
+
   @ApiProperty({ format: "uuid" })
   id!: string;
 
@@ -253,6 +280,9 @@ class ViewEventDto {
 }
 
 export class InvitationViewDto extends EventContentDto {
+  @ApiProperty({ type: [AudioTrackDto], description: "Only the saved track. Empty for silence." })
+  audioTracks!: AudioTrackDto[];
+
   @ApiProperty({ type: ViewTemplateDto })
   template!: ViewTemplateDto;
 
@@ -299,6 +329,9 @@ export class MyEventDto {
 }
 
 export class TemplateDto {
+  @ApiProperty({ type: [AudioTrackDto], description: "Active visible choices and the active default, in display order." })
+  audioTracks!: AudioTrackDto[];
+
   @ApiProperty({ format: "uuid" })
   id!: string;
 

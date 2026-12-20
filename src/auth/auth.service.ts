@@ -95,6 +95,11 @@ async function mergeUsers(tx: Tx, fromId: string, toId: string) {
     SELECT ${toId}::uuid, template_id, created_at FROM user_template_shortlist
     WHERE user_id = ${fromId}::uuid
     ON CONFLICT (user_id, template_id) DO NOTHING`;
+  await tx.$executeRaw`
+    INSERT INTO user_template_likes (user_id, template_id, created_at)
+    SELECT ${toId}::uuid, template_id, created_at FROM user_template_likes
+    WHERE user_id = ${fromId}::uuid
+    ON CONFLICT (user_id, template_id) DO NOTHING`;
   // Takes the anonymous user's sessions and anything not moved with it.
   await tx.user.delete({ where: { id: fromId } });
 }

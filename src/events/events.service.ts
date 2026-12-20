@@ -10,6 +10,7 @@ import { Prisma } from "../generated/prisma/client.js";
 import { DesignFormat, EventStatus, LinkKind, MemberRole } from "../generated/prisma/enums.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { parseEventContent, uuidPattern, type EventContent, type Story, type VenueInput } from "./event-input.js";
+import { audioDetails, availableAudio, resolveMusic, savedAudio } from "./audio.js";
 import { activeTemplates, lockActiveTemplate, templateDefinition } from "./templates.js";
 import { visibleFunctionIds } from "./visibility.js";
 import { EventAccess, type Credentials } from "./event-access.js";
@@ -162,9 +163,13 @@ export class EventsService {
   async templates() {
     const templates = await this.prisma.template.findMany({
       where: activeTemplates,
+      include: { audio: availableAudio },
       orderBy: [{ title: "asc" }, { slug: "asc" }],
     });
-    return templates.map(templateDefinition);
+    return templates.map((template) => ({
+      ...templateDefinition(template),
+      audioTracks: template.audio.map(audioDetails),
+    }));
   }
 
   /** Saves a new invitation and its open guest link. The manage token is only returned here. */
@@ -196,6 +201,7 @@ export class EventsService {
             throw new BadRequestException("templateId: Video invitations use the film editor.");
           }
           const content = parseEventContent(body, template);
+          const music = await resolveMusic(tx, templateId, content.customization.music);
           const event = await tx.event.create({
             data: {
               type: template.occasions[0],
@@ -212,7 +218,7 @@ export class EventsService {
                 create: {
                   templateId: template.id,
                   templateVersion: template.version,
-                  customization: content.customization,
+                  customization: { ...content.customization, music },
                   isDefault: true,
                 },
               },
@@ -256,8 +262,19 @@ export class EventsService {
   }
 
   /** What the host's edit page shows. */
-  manageView({ event, template }: Awaited<ReturnType<EventsService["findEditable"]>>) {
+  async manageView({ event, template }: Awaited<ReturnType<EventsService["findEditable"]>>) {
+    const content = contentOf(event);
+    const assignments = await this.prisma.templateAudio.findMany({
+      ...availableAudio,
+      where: { ...availableAudio.where, templateId: template.id },
+    });
+    const audioTracks = assignments.map(audioDetails);
+    const { music } = content.customization;
+    if (music && !audioTracks.some((track) => track.slug === music)) {
+      audioTracks.push(...await savedAudio(this.prisma, template.id, music));
+    }
     return {
+      audioTracks,
       id: event.id,
       templateId: template.id,
       templateSlug: template.slug,
@@ -266,7 +283,7 @@ export class EventsService {
       linkToken: event.links[0]?.token ?? null,
       createdAt: event.createdAt,
       updatedAt: event.updatedAt,
-      ...contentOf(event),
+      ...content,
     };
   }
 
@@ -289,9 +306,15 @@ export class EventsService {
           "This invitation was changed somewhere else. Reload it to see the latest version.",
         );
       }
-      await tx.design.updateMany({
+      const design = await tx.design.findFirstOrThrow({
         where: { eventId, isDefault: true },
-        data: { customization: content.customization },
+        select: { id: true, templateId: true, customization: true },
+      });
+      const previous = (design.customization as EventContent["customization"])?.music;
+      const music = await resolveMusic(tx, design.templateId, content.customization.music, previous);
+      await tx.design.update({
+        where: { id: design.id },
+        data: { customization: { ...content.customization, music } },
       });
       await writeContent(tx, eventId, content);
     });
@@ -355,6 +378,7 @@ export class EventsService {
     const content = contentOf({ ...event, designs: [design] });
     return {
       template: { id: template.id, slug: template.slug, format: template.format, version: design.templateVersion },
+      audioTracks: await savedAudio(this.prisma, template.id, content.customization.music),
       link: { kind: link.kind },
       // Personal links greet the guest; group names ("Far relatives") are never shown.
       viewer: guest

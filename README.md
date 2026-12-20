@@ -161,13 +161,15 @@ delete them without an account, and hosts choose which guests see which function
 
 | Endpoint | Who | What |
 | --- | --- | --- |
-| `GET /api/templates` | anyone | Active animated, two-page and video templates with UUID, slug, title, format and rules. `X-Total-Count` is the active count. |
+| `GET /api/templates` | anyone | Active animated, two-page and video templates with UUID, slug, title, format, rules and ordered `audioTracks`. `X-Total-Count` is the active count. |
 | `GET /api/me/drafts` | session | Draft summaries across all three formats |
 | `GET`/`PUT`/`DELETE /api/me/drafts/:templateId` | session | Load, save or discard editor fields for one design |
 | `GET /api/me/viewed` | session | Recently opened designs |
 | `PUT /api/me/viewed/:templateId` | anyone | Record a view when there is a session |
 | `GET /api/me/shortlist` | session | Active saved template UUIDs, newest first |
 | `PUT`/`DELETE /api/me/shortlist/:templateId` | session | Save or remove a template, idempotently (204) |
+| `GET /api/me/likes` | session | Active liked template UUIDs, newest first |
+| `PUT`/`DELETE /api/me/likes/:templateId` | session | Like or unlike a template independently of the shortlist (204) |
 | `POST /api/events` | anyone | Create an invitation. Returns `linkToken` (guests open `/i/<linkToken>`) and `manageToken`, shown once |
 | `GET /api/invites/:linkToken` | anyone with the link | What guests see; phone numbers only where `showPhone` is true |
 | `GET /api/events/:id` | manage token or owner | Load for editing, with `revision` |
@@ -183,8 +185,8 @@ delete them without an account, and hosts choose which guests see which function
 - Send the manage token in the `X-Manage-Token` header. Only its SHA-256 hash is stored.
 - An event holds the facts (people, venues, functions with their own date, time, place and dress
   code). A design shows them with a template. The migration seeds the `templates` table once.
-  Edit titles and statuses there. Only `ACTIVE` designs appear in the catalog, drafts, views
-  and shortlist. Existing guest links and owner edits still work for hidden designs.
+  Edit titles and statuses there. Only `ACTIVE` designs appear in the catalog, drafts, views,
+  likes and shortlist. Existing guest links and owner edits still work for hidden designs.
 - Use the template UUID in requests. Legacy slugs also work as inputs. Editor and dashboard
   responses include `templateId` and `templateSlug`. Guest links return `template.id` and `template.slug`.
 - The film editor saves its JSON fields in `drafts.details`. MP4 files are separate.
@@ -197,6 +199,26 @@ delete them without an account, and hosts choose which guests see which function
 - Who sees a function: `ALL_INVITEES` functions, plus the functions of the guest's groups, plus
   `ALLOW` overrides, minus `DENY` overrides (`src/events/visibility.ts`). Guests only ever receive
   the functions they may see.
+
+## Invitation music
+
+See [playlist queries](docs/template-audio-queries.sql) for inspecting tracks, assigning an alternative and changing a default.
+
+- Store one reusable song in `audio_tracks` with a stable slug and a local MP3 or M4A
+  path under `/music/` or `/films/`. Publish that file with the web app before enabling it.
+- Assign songs in `template_audio` by template and audio UUID. Both rows must be active.
+  The API returns visible choices and the default ordered by `sort_order`, then slug.
+  A hidden default can still play. Clear the current default before assigning another
+  in the same transaction. A template without an active default starts silent.
+- For animations and cards, send `customization.music` as a track slug or `none`.
+  Omission on creation pins the current default. Omission on edit preserves the selection.
+  Film drafts keep their selection in `drafts.details`.
+- Retire audio by disabling the track or assignment. Keep the slug, track row and file
+  for published invitations. The host receives available choices plus their saved track.
+  The guest receives just the saved track or an empty list for silence.
+
+After `npm run build`, run `node --test test/template-audio.test.mjs`. The integration
+case runs only with `TEST_DATABASE_URL` pointing to a migrated local database ending in `_test`.
 
 ## Deploy on Vercel (with Neon)
 

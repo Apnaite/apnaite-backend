@@ -6,19 +6,9 @@ import { BadRequestException } from "@nestjs/common";
 import { DesignFormat, FunctionKind, PersonRole } from "../generated/prisma/enums.js";
 import type { TemplateDefinition } from "./templates.js";
 
-// Stable identifiers only. Clients resolve these to local audio files.
-export const musicChoices = [
-  "none", "chandni", "mogra", "baarish", "kinara", "prabhat",
-  "sangeet", "mangalam", "shahi", "sukoon", "rajwada", "ganesh-vandana", "chettinad",
-] as const;
-type MusicChoice = (typeof musicChoices)[number];
-
-function isMusicChoice(value: unknown): value is MusicChoice {
-  return musicChoices.some((id) => id === value);
-}
-
 export const limits = {
   title: 120,
+  music: 96,
   people: 12,
   personName: 85,
   relation: 120,
@@ -93,7 +83,7 @@ export interface EventContent {
   people: PersonInput[];
   venue: VenueInput | null;
   functions: FunctionInput[];
-  customization: { galleryUrl?: string; music?: MusicChoice };
+  customization: { galleryUrl?: string; music?: string };
 }
 
 type Fields = Record<string, unknown>;
@@ -339,8 +329,12 @@ export function parseEventContent(body: unknown, template: TemplateDefinition): 
 
   const customization = object(fields.customization ?? {}, "customization");
   const music = customization.music;
-  if (music !== undefined && (template.format !== DesignFormat.ANIMATED || !isMusicChoice(music))) {
-    fail("customization.music", "Choose a supported track or no music for an animated invitation.");
+  // The write transaction checks the actual assignment, including any previously pinned track.
+  if (music !== undefined && (
+    (template.format !== DesignFormat.ANIMATED && template.format !== DesignFormat.TWO_PAGE) ||
+    typeof music !== "string" || music.length > limits.music || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(music)
+  )) {
+    fail("customization.music", "Send a track slug from this design or none for silence.");
   }
   const galleryUrl = url(customization.galleryUrl, "customization.galleryUrl", false);
   if (galleryUrl && !template.rules.gallery) {

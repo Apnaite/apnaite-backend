@@ -42,6 +42,12 @@ test("catalogue visibility, host ownership and published links", { skip: !databa
   const draft = { first: "Asha", second: "Kabir", omitted: [2], music: "diya" };
   await dashboard.saveDraft(owner, video, "Draft", draft);
   await dashboard.markViewed(owner, video);
+  await Promise.all([dashboard.likeTemplate(owner, video), dashboard.likeTemplate(owner, video)]);
+  assert.deepEqual(await dashboard.likes(owner), [video]);
+  assert.deepEqual(await dashboard.likes(other), []);
+  assert.deepEqual(await dashboard.shortlist(owner), []);
+  await dashboard.unlikeTemplate(other, video);
+  assert.deepEqual(await dashboard.likes(owner), [video]);
   await dashboard.addToShortlist(owner, video);
   await dashboard.addToShortlist(owner, video);
   assert.deepEqual(await dashboard.shortlist(owner), [video]);
@@ -54,6 +60,8 @@ test("catalogue visibility, host ownership and published links", { skip: !databa
     await db.template.update({ where: { id: video }, data: { status } });
     assert.ok(!(await events.templates()).some((row) => row.id === video));
     assert.deepEqual(await dashboard.shortlist(owner), []);
+    assert.deepEqual(await dashboard.likes(owner), []);
+    await assert.rejects(dashboard.likeTemplate(other, video), { status: 404 });
     assert.deepEqual(await dashboard.drafts(owner), []);
     assert.deepEqual(await dashboard.viewed(owner), []);
     await assert.rejects(dashboard.saveDraft(owner, video, "Overwrite", {}), { status: 404 });
@@ -65,6 +73,11 @@ test("catalogue visibility, host ownership and published links", { skip: !databa
   assert.equal(restored.templateTitle, "Renamed");
   await dashboard.removeFromShortlist(owner, video);
   assert.deepEqual(await dashboard.shortlist(owner), []);
+
+  assert.deepEqual(await dashboard.likes(owner), [video]);
+  await dashboard.unlikeTemplate(owner, video);
+  await dashboard.unlikeTemplate(owner, video);
+  assert.deepEqual(await dashboard.likes(owner), []);
 
   const content = {
     title: "Our wedding", date: "2028-05-01", people: [],
