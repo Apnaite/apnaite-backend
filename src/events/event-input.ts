@@ -3,8 +3,19 @@
  * clean values. Every message names the field, for example "functions[1].name: …".
  */
 import { BadRequestException } from "@nestjs/common";
-import { FunctionKind, PersonRole } from "../generated/prisma/enums.js";
+import { DesignFormat, FunctionKind, PersonRole } from "../generated/prisma/enums.js";
 import type { TemplateDefinition } from "./templates.js";
+
+// Stable identifiers only. Clients resolve these to local audio files.
+export const musicChoices = [
+  "none", "chandni", "mogra", "baarish", "kinara", "prabhat",
+  "sangeet", "mangalam", "shahi", "sukoon", "rajwada", "ganesh-vandana", "chettinad",
+] as const;
+type MusicChoice = (typeof musicChoices)[number];
+
+function isMusicChoice(value: unknown): value is MusicChoice {
+  return musicChoices.some((id) => id === value);
+}
 
 export const limits = {
   title: 120,
@@ -82,7 +93,7 @@ export interface EventContent {
   people: PersonInput[];
   venue: VenueInput | null;
   functions: FunctionInput[];
-  customization: { galleryUrl?: string };
+  customization: { galleryUrl?: string; music?: MusicChoice };
 }
 
 type Fields = Record<string, unknown>;
@@ -327,6 +338,10 @@ export function parseEventContent(body: unknown, template: TemplateDefinition): 
   }
 
   const customization = object(fields.customization ?? {}, "customization");
+  const music = customization.music;
+  if (music !== undefined && (template.format !== DesignFormat.ANIMATED || !isMusicChoice(music))) {
+    fail("customization.music", "Choose a supported track or no music for an animated invitation.");
+  }
   const galleryUrl = url(customization.galleryUrl, "customization.galleryUrl", false);
   if (galleryUrl && !template.rules.gallery) {
     fail("customization.galleryUrl", `${template.title} doesn't show a photo album.`);
@@ -340,6 +355,6 @@ export function parseEventContent(body: unknown, template: TemplateDefinition): 
     people,
     venue: venue(fields.venue, "venue", true),
     functions,
-    customization: galleryUrl ? { galleryUrl } : {},
+    customization: { ...(galleryUrl && { galleryUrl }), ...(music && { music }) },
   };
 }
