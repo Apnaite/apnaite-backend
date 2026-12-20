@@ -90,6 +90,11 @@ async function mergeUsers(tx: Tx, fromId: string, toId: string) {
     SELECT ${toId}::uuid, template_id, viewed_at FROM template_views WHERE user_id = ${fromId}::uuid
     ON CONFLICT (user_id, template_id)
     DO UPDATE SET viewed_at = GREATEST(template_views.viewed_at, EXCLUDED.viewed_at)`;
+  await tx.$executeRaw`
+    INSERT INTO user_template_shortlist (user_id, template_id, created_at)
+    SELECT ${toId}::uuid, template_id, created_at FROM user_template_shortlist
+    WHERE user_id = ${fromId}::uuid
+    ON CONFLICT (user_id, template_id) DO NOTHING`;
   // Takes the anonymous user's sessions and anything not moved with it.
   await tx.user.delete({ where: { id: fromId } });
 }
@@ -280,10 +285,10 @@ export class AuthService {
         });
         user = await tx.user.update({
           where: { id: visitor.id },
-          data: { ...registered, name: name ?? visitor.name },
+          data: { ...registered, name: name ?? visitor.name, createdIp: visitor.createdIp ?? meta.ip },
         });
       } else {
-        user = await tx.user.create({ data: { ...registered, name } });
+        user = await tx.user.create({ data: { ...registered, name, createdIp: meta.ip } });
       }
 
       await openSession(tx, user.id, token, meta, sessionTtlSeconds);

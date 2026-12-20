@@ -4,11 +4,13 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   Param,
   Post,
   Put,
   Req,
+  Res,
   UseGuards,
 } from "@nestjs/common";
 import {
@@ -27,6 +29,7 @@ import {
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
 } from "@nestjs/swagger";
+import { HttpAdapterHost } from "@nestjs/core";
 import { ErrorDto } from "../auth/auth.dto.js";
 import { AuthGuard, type AuthContext, CurrentAuth } from "../auth/auth.guard.js";
 import { clientIp } from "../client-ip.js";
@@ -42,7 +45,6 @@ import {
   TemplateDto,
 } from "./events.dto.js";
 import { EventsService } from "./events.service.js";
-import { findTemplate, templateCatalog } from "./templates.js";
 import { isLinkToken } from "./tokens.js";
 
 
@@ -76,10 +78,11 @@ export class EventsController {
   @ApiBadRequestResponse({ type: ErrorDto })
   @ApiTooManyRequestsResponse({ description: "Too many invitations from one network in an hour.", type: ErrorDto })
   async create(@Body() body: unknown, @Req() request: ClientRequest) {
-    const template = findTemplate(object(body, "body").templateId);
-    if (!template) throw new BadRequestException("templateId: Use an id from GET /api/templates.");
-    const content = parseEventContent(body, template);
-    return this.events.create(template, content, {
+    const { templateId } = object(body, "body");
+    if (typeof templateId !== "string" || !templateId) {
+      throw new BadRequestException("templateId: Use an id from GET /api/templates.");
+    }
+    return this.events.create(templateId, body, {
       ip: clientIp(request),
       userId: (await this.access.credentials(request)).userId,
     });
@@ -174,18 +177,21 @@ export class InvitesController {
 @ApiTags("templates")
 @Controller("templates")
 export class TemplatesController {
+  constructor(
+    private readonly events: EventsService,
+    private readonly adapterHost: HttpAdapterHost,
+  ) {}
+
   @Get()
-  @ApiOperation({ summary: "Designs an invitation can use" })
-  @ApiOkResponse({ type: [TemplateDto] })
-  list() {
-    return templateCatalog.map(({ id, format, title, occasions, minFunctions, maxFunctions, rules }) => ({
-      id,
-      format,
-      title,
-      occasions,
-      minFunctions,
-      maxFunctions,
-      rules,
-    }));
+  @Header("Cache-Control", "no-store")
+  @ApiOperation({ summary: "Active animated, two-page and video designs" })
+  @ApiOkResponse({
+    type: [TemplateDto],
+    headers: { "X-Total-Count": { description: "Number of active designs", schema: { type: "integer" } } },
+  })
+  async list(@Res({ passthrough: true }) response: unknown) {
+    const rows = await this.events.templates();
+    this.adapterHost.httpAdapter.setHeader(response, "X-Total-Count", String(rows.length));
+    return rows;
   }
 }

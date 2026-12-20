@@ -5,7 +5,6 @@ import {
   Delete,
   Get,
   HttpCode,
-  NotFoundException,
   Param,
   Put,
   Req,
@@ -26,7 +25,6 @@ import {
 import { ErrorDto } from "../auth/auth.dto.js";
 import { AuthGuard, type AuthContext, CurrentAuth, sessionToken } from "../auth/auth.guard.js";
 import { AuthService } from "../auth/auth.service.js";
-import { findTemplate } from "../events/templates.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import {
   draftLimits,
@@ -38,12 +36,6 @@ import {
 import { DashboardService } from "./dashboard.service.js";
 
 type ClientRequest = { headers: Record<string, string | string[] | undefined> };
-
-function templateId(id: string) {
-  const template = findTemplate(id);
-  if (!template) throw new NotFoundException("Unknown design. Use an id from GET /api/templates.");
-  return template.id;
-}
 
 @ApiTags("dashboard")
 @Controller("me")
@@ -73,7 +65,7 @@ export class DashboardController {
   @ApiUnauthorizedResponse({ type: ErrorDto })
   @ApiNotFoundResponse({ description: "Unknown design.", type: ErrorDto })
   async draft(@CurrentAuth() { user }: AuthContext, @Param("templateId") id: string) {
-    return { draft: await this.dashboard.draft(user.id, templateId(id)) };
+    return { draft: await this.dashboard.draft(user.id, id) };
   }
 
   @Put("drafts/:templateId")
@@ -84,8 +76,8 @@ export class DashboardController {
   @ApiOperation({
     summary: "Save the user's draft for one design",
     description:
-      "The editor saves as the host types. Guests never see a draft; publishing an invitation " +
-      "with this design (POST /api/events) removes it.",
+      "Saves editor fields for animated invitations, two-page cards and films. " +
+      "Publishing a card or animation removes its draft. Guests never see drafts.",
   })
   @ApiBody({ type: SaveDraftDto })
   @ApiNoContentResponse()
@@ -97,7 +89,6 @@ export class DashboardController {
     @Param("templateId") id: string,
     @Body() body: unknown,
   ) {
-    const template = templateId(id);
     const input = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
     const { details } = input;
     if (!details || typeof details !== "object" || Array.isArray(details)) {
@@ -110,7 +101,7 @@ export class DashboardController {
       throw new BadRequestException("title: Send text.");
     }
     const title = (input.title ?? "").trim().replace(/\s+/g, " ").slice(0, draftLimits.title);
-    await this.dashboard.saveDraft(user.id, template, title || null, details as Prisma.InputJsonObject);
+    await this.dashboard.saveDraft(user.id, id, title || null, details as Prisma.InputJsonObject);
   }
 
   @Delete("drafts/:templateId")
@@ -123,7 +114,7 @@ export class DashboardController {
   @ApiUnauthorizedResponse({ type: ErrorDto })
   @ApiNotFoundResponse({ description: "Unknown design.", type: ErrorDto })
   async removeDraft(@CurrentAuth() { user }: AuthContext, @Param("templateId") id: string) {
-    await this.dashboard.removeDraft(user.id, templateId(id));
+    await this.dashboard.removeDraft(user.id, id);
   }
 
   @Get("viewed")
@@ -146,10 +137,46 @@ export class DashboardController {
       "happens and the answer is still 204, so pages need not check the session first.",
   })
   @ApiNoContentResponse()
+  @ApiNotFoundResponse({ description: "Unknown or inactive design.", type: ErrorDto })
   async markViewed(@Param("templateId") id: string, @Req() request: ClientRequest) {
-    const template = findTemplate(id);
     const token = sessionToken(request.headers);
-    const session = template && token ? await this.auth.authenticate(token) : null;
-    if (template && session) await this.dashboard.markViewed(session.user.id, template.id);
+    const session = token ? await this.auth.authenticate(token) : null;
+    if (session) await this.dashboard.markViewed(session.user.id, id);
+  }
+
+  @Get("shortlist")
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth()
+  @ApiOperation({ summary: "Saved active template ids, newest first" })
+  @ApiOkResponse({ schema: { type: "array", items: { type: "string", format: "uuid" } } })
+  @ApiUnauthorizedResponse({ type: ErrorDto })
+  shortlist(@CurrentAuth() { user }: AuthContext) {
+    return this.dashboard.shortlist(user.id);
+  }
+
+  @Put("shortlist/:templateId")
+  @HttpCode(204)
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth()
+  @ApiOperation({ summary: "Save a design to the user's shortlist" })
+  @ApiNoContentResponse()
+  @ApiUnauthorizedResponse({ type: ErrorDto })
+  @ApiNotFoundResponse({ description: "Unknown or inactive design.", type: ErrorDto })
+  async addToShortlist(@CurrentAuth() { user }: AuthContext, @Param("templateId") id: string) {
+    await this.dashboard.addToShortlist(user.id, id);
+  }
+
+  @Delete("shortlist/:templateId")
+  @HttpCode(204)
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth()
+  @ApiOperation({ summary: "Remove a design from the user's shortlist" })
+  @ApiNoContentResponse()
+  @ApiUnauthorizedResponse({ type: ErrorDto })
+  async removeFromShortlist(@CurrentAuth() { user }: AuthContext, @Param("templateId") id: string) {
+    await this.dashboard.removeFromShortlist(user.id, id);
   }
 }

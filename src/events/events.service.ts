@@ -7,10 +7,10 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { Prisma } from "../generated/prisma/client.js";
-import { EventStatus, LinkKind, MemberRole } from "../generated/prisma/enums.js";
+import { DesignFormat, EventStatus, LinkKind, MemberRole } from "../generated/prisma/enums.js";
 import { PrismaService } from "../prisma/prisma.service.js";
-import { uuidPattern, type EventContent, type Story, type VenueInput } from "./event-input.js";
-import { findTemplate, type TemplateDefinition } from "./templates.js";
+import { parseEventContent, uuidPattern, type EventContent, type Story, type VenueInput } from "./event-input.js";
+import { activeTemplates, lockActiveTemplate, templateDefinition } from "./templates.js";
 import { visibleFunctionIds } from "./visibility.js";
 import { EventAccess, type Credentials } from "./event-access.js";
 import { hashToken, newLinkToken, newManageToken } from "./tokens.js";
@@ -26,7 +26,7 @@ const contentInclude = {
     orderBy: { position: "asc" },
     include: { venue: true, schedule: { orderBy: { position: "asc" } } },
   },
-  designs: { where: { isDefault: true }, take: 1 },
+  designs: { where: { isDefault: true }, take: 1, include: { template: true } },
 } satisfies Prisma.EventInclude;
 
 type EventWithContent = Prisma.EventGetPayload<{ include: typeof contentInclude }>;
@@ -159,10 +159,18 @@ export class EventsService {
 
   constructor(private readonly prisma: PrismaService) {}
 
+  async templates() {
+    const templates = await this.prisma.template.findMany({
+      where: activeTemplates,
+      orderBy: [{ title: "asc" }, { slug: "asc" }],
+    });
+    return templates.map(templateDefinition);
+  }
+
   /** Saves a new invitation and its open guest link. The manage token is only returned here. */
   async create(
-    template: TemplateDefinition,
-    content: EventContent,
+    templateKey: string,
+    body: unknown,
     { ip, userId }: { ip: string | null; userId: string | null },
   ) {
     if (ip) {
@@ -181,6 +189,13 @@ export class EventsService {
       const linkToken = newLinkToken();
       try {
         const eventId = await this.prisma.$transaction(async (tx) => {
+          const templateId = await lockActiveTemplate(tx, templateKey);
+          if (!templateId) throw new BadRequestException("templateId: Use an active design from GET /api/templates.");
+          const template = templateDefinition(await tx.template.findUniqueOrThrow({ where: { id: templateId } }));
+          if (template.format !== DesignFormat.ANIMATED && template.format !== DesignFormat.TWO_PAGE) {
+            throw new BadRequestException("templateId: Video invitations use the film editor.");
+          }
+          const content = parseEventContent(body, template);
           const event = await tx.event.create({
             data: {
               type: template.occasions[0],
@@ -234,10 +249,10 @@ export class EventsService {
     });
     if (!event || !EventAccess.allows(access, event)) notFound();
 
-    const templateId = event.designs[0]?.templateId;
-    const template = findTemplate(templateId);
-    if (!template) throw new Error(`Event ${event.id} uses unknown template ${templateId}`);
-    return { event, template };
+    // A host can still edit a previously published design after it leaves the catalog.
+    const template = event.designs[0]?.template;
+    if (!template) notFound();
+    return { event, template: templateDefinition(template) };
   }
 
   /** What the host's edit page shows. */
@@ -245,6 +260,7 @@ export class EventsService {
     return {
       id: event.id,
       templateId: template.id,
+      templateSlug: template.slug,
       status: event.status,
       revision: event.revision,
       linkToken: event.links[0]?.token ?? null,
@@ -301,7 +317,7 @@ export class EventsService {
     const link = await this.prisma.inviteLink.findUnique({
       where: { token },
       include: {
-        design: true,
+        design: { include: { template: true } },
         event: { include: contentInclude },
         guest: {
           include: {
@@ -323,8 +339,8 @@ export class EventsService {
     }
     const { event } = link;
     const design = link.design ?? event.designs[0];
-    const template = findTemplate(design?.templateId);
-    if (!design || !template) notFound();
+    if (!design) notFound();
+    const { template } = design;
 
     const { guest, group } = link;
     const seen = new Set(
@@ -338,7 +354,7 @@ export class EventsService {
 
     const content = contentOf({ ...event, designs: [design] });
     return {
-      template: { id: template.id, format: template.format, version: design.templateVersion },
+      template: { id: template.id, slug: template.slug, format: template.format, version: design.templateVersion },
       link: { kind: link.kind },
       // Personal links greet the guest; group names ("Far relatives") are never shown.
       viewer: guest
@@ -384,7 +400,11 @@ export class EventsService {
         date: true,
         createdAt: true,
         members: { where: { userId }, select: { role: true } },
-        designs: { where: { isDefault: true }, take: 1, select: { templateId: true } },
+        designs: {
+          where: { isDefault: true },
+          take: 1,
+          select: { templateId: true, template: { select: { slug: true } } },
+        },
         links: {
           where: { kind: LinkKind.OPEN, revokedAt: null },
           orderBy: { createdAt: "asc" },
@@ -398,6 +418,7 @@ export class EventsService {
       date: dayText(date),
       role: members[0].role,
       templateId: designs[0]?.templateId ?? null,
+      templateSlug: designs[0]?.template.slug ?? null,
       linkToken: links[0]?.token ?? null,
     }));
   }

@@ -1,65 +1,118 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, NotFoundException } from "@nestjs/common";
+import { activeTemplates, lockActiveTemplate, templateIdentity } from "../events/templates.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 
-/** Designs a dashboard lists as recently viewed. */
 const viewedLimit = 24;
+const templateInfo = { select: { slug: true, title: true } } as const;
 
-/** What a signed-in host started (drafts) and looked at (viewed designs). */
+function withTemplate<T extends { template: { slug: string; title: string } }>({ template, ...fields }: T) {
+  return { ...fields, templateSlug: template.slug, templateTitle: template.title };
+}
+
+function unknownTemplate(): never {
+  throw new NotFoundException("Unknown design. Use an id from GET /api/templates.");
+}
+
 @Injectable()
 export class DashboardService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Drafts, the one changed last first. Without their details. */
-  drafts(userId: string) {
-    return this.prisma.draft.findMany({
-      where: { userId },
-      orderBy: { updatedAt: "desc" },
-      select: { templateId: true, title: true, updatedAt: true },
-    });
-  }
-
-  /** The draft for one design, or null. Editors ask on every visit, so "none" is not an error. */
-  draft(userId: string, templateId: string) {
-    return this.prisma.draft.findUnique({
-      where: { userId_templateId: { userId, templateId } },
-      select: { templateId: true, title: true, details: true, updatedAt: true },
-    });
-  }
-
-  async saveDraft(
-    userId: string,
-    templateId: string,
-    title: string | null,
-    details: Prisma.InputJsonObject,
+  private async writeForTemplate(
+    key: string,
+    write: (tx: Prisma.TransactionClient, templateId: string) => Promise<unknown>,
   ) {
-    await this.prisma.draft.upsert({
-      where: { userId_templateId: { userId, templateId } },
-      create: { userId, templateId, title, details },
-      update: { title, details },
+    await this.prisma.$transaction(async (tx) => {
+      const templateId = await lockActiveTemplate(tx, key);
+      if (!templateId) unknownTemplate();
+      await write(tx, templateId);
     });
   }
 
-  async removeDraft(userId: string, templateId: string) {
-    await this.prisma.draft.deleteMany({ where: { userId, templateId } });
+  /** Drafts, the one changed last first. Without their details. */
+  async drafts(userId: string) {
+    const drafts = await this.prisma.draft.findMany({
+      where: { userId, template: activeTemplates },
+      orderBy: { updatedAt: "desc" },
+      select: { templateId: true, template: templateInfo, title: true, updatedAt: true },
+    });
+    return drafts.map(withTemplate);
+  }
+
+  /** An active design without a draft is a normal editor visit. */
+  async draft(userId: string, key: string) {
+    const template = await this.prisma.template.findUnique({
+      where: { ...templateIdentity(key), ...activeTemplates },
+      select: {
+        id: true,
+        slug: true,
+        title: true,
+        drafts: { where: { userId }, select: { title: true, details: true, updatedAt: true } },
+      },
+    });
+    if (!template) unknownTemplate();
+    const [draft] = template.drafts;
+    return draft ? withTemplate({ ...draft, templateId: template.id, template }) : null;
+  }
+
+  saveDraft(userId: string, key: string, title: string | null, details: Prisma.InputJsonObject) {
+    return this.writeForTemplate(key, (tx, templateId) =>
+      tx.draft.upsert({
+        where: { userId_templateId: { userId, templateId } },
+        create: { userId, templateId, title, details },
+        update: { title, details },
+      }),
+    );
+  }
+
+  async removeDraft(userId: string, key: string) {
+    const template = await this.prisma.template.findUnique({
+      where: templateIdentity(key),
+      select: { id: true },
+    });
+    if (!template) unknownTemplate();
+    await this.prisma.draft.deleteMany({ where: { userId, templateId: template.id } });
   }
 
   /** Designs the user opened, the latest first. */
-  viewed(userId: string) {
-    return this.prisma.templateView.findMany({
-      where: { userId },
+  async viewed(userId: string) {
+    const views = await this.prisma.templateView.findMany({
+      where: { userId, template: activeTemplates },
       orderBy: { viewedAt: "desc" },
       take: viewedLimit,
-      select: { templateId: true, viewedAt: true },
+      select: { templateId: true, template: templateInfo, viewedAt: true },
     });
+    return views.map(withTemplate);
   }
 
-  async markViewed(userId: string, templateId: string) {
+  markViewed(userId: string, key: string) {
     const viewedAt = new Date();
-    await this.prisma.templateView.upsert({
-      where: { userId_templateId: { userId, templateId } },
-      create: { userId, templateId, viewedAt },
-      update: { viewedAt },
+    return this.writeForTemplate(key, (tx, templateId) =>
+      tx.templateView.upsert({
+        where: { userId_templateId: { userId, templateId } },
+        create: { userId, templateId, viewedAt },
+        update: { viewedAt },
+      }),
+    );
+  }
+
+  async shortlist(userId: string) {
+    const rows = await this.prisma.userTemplateShortlist.findMany({
+      where: { userId, template: activeTemplates },
+      orderBy: [{ createdAt: "desc" }, { templateId: "asc" }],
+      select: { templateId: true },
     });
+    return rows.map(({ templateId }) => templateId);
+  }
+
+  addToShortlist(userId: string, key: string) {
+    return this.writeForTemplate(key, (tx, templateId) =>
+      tx.userTemplateShortlist.createMany({ data: [{ userId, templateId }], skipDuplicates: true }),
+    );
+  }
+
+  /** Clearing a saved template stays idempotent even after it leaves the catalog. */
+  async removeFromShortlist(userId: string, key: string) {
+    await this.prisma.userTemplateShortlist.deleteMany({ where: { userId, template: templateIdentity(key) } });
   }
 }

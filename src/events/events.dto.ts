@@ -159,7 +159,7 @@ export class EventContentDto {
 }
 
 export class CreateEventDto extends EventContentDto {
-  @ApiProperty({ example: "sheesh-mahal", description: "A template id from GET /api/templates." })
+  @ApiProperty({ format: "uuid", description: "An animated or two-page template id from GET /api/templates." })
   templateId!: string;
 }
 
@@ -197,8 +197,11 @@ export class ManagedEventDto extends EventContentDto {
   @ApiProperty({ format: "uuid" })
   id!: string;
 
-  @ApiProperty({ example: "sheesh-mahal" })
+  @ApiProperty({ format: "uuid" })
   templateId!: string;
+
+  @ApiProperty({ example: "sheesh-mahal" })
+  templateSlug!: string;
 
   @ApiProperty({ enum: EventStatus })
   status!: EventStatus;
@@ -220,8 +223,11 @@ export class ManagedEventDto extends EventContentDto {
 }
 
 class ViewTemplateDto {
-  @ApiProperty({ example: "sheesh-mahal" })
+  @ApiProperty({ format: "uuid" })
   id!: string;
+
+  @ApiProperty({ example: "sheesh-mahal" })
+  slug!: string;
 
   @ApiProperty({ enum: DesignFormat })
   format!: DesignFormat;
@@ -279,8 +285,11 @@ export class MyEventDto {
   @ApiProperty({ enum: MemberRole })
   role!: MemberRole;
 
-  @ApiProperty({ nullable: true })
+  @ApiProperty({ format: "uuid", nullable: true })
   templateId!: string | null;
+
+  @ApiProperty({ example: "sheesh-mahal", nullable: true })
+  templateSlug!: string | null;
 
   @ApiProperty({ nullable: true })
   linkToken!: string | null;
@@ -290,8 +299,11 @@ export class MyEventDto {
 }
 
 export class TemplateDto {
-  @ApiProperty({ example: "sheesh-mahal" })
+  @ApiProperty({ format: "uuid" })
   id!: string;
+
+  @ApiProperty({ example: "sheesh-mahal" })
+  slug!: string;
 
   @ApiProperty({ enum: DesignFormat })
   format!: DesignFormat;
@@ -301,6 +313,9 @@ export class TemplateDto {
 
   @ApiProperty({ enum: EventType, isArray: true })
   occasions!: EventType[];
+
+  @ApiProperty({ example: 1 })
+  version!: number;
 
   @ApiProperty({ example: 1 })
   minFunctions!: number;
