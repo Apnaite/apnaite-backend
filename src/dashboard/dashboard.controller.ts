@@ -179,4 +179,40 @@ export class DashboardController {
   async removeFromShortlist(@CurrentAuth() { user }: AuthContext, @Param("templateId") id: string) {
     await this.dashboard.removeFromShortlist(user.id, id);
   }
+
+  @Get("likes")
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth()
+  @ApiOperation({ summary: "Liked active template ids, newest first" })
+  @ApiOkResponse({ schema: { type: "array", items: { type: "string", format: "uuid" } } })
+  @ApiUnauthorizedResponse({ type: ErrorDto })
+  likes(@CurrentAuth() { user }: AuthContext) {
+    return this.dashboard.likes(user.id);
+  }
+
+  @Put("likes/:templateId")
+  @HttpCode(204)
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth()
+  @ApiOperation({ summary: "Like a design" })
+  @ApiNoContentResponse()
+  @ApiUnauthorizedResponse({ type: ErrorDto })
+  @ApiNotFoundResponse({ description: "Unknown or inactive design.", type: ErrorDto })
+  async likeTemplate(@CurrentAuth() { user }: AuthContext, @Param("templateId") id: string) {
+    await this.dashboard.likeTemplate(user.id, id);
+  }
+
+  @Delete("likes/:templateId")
+  @HttpCode(204)
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth()
+  @ApiOperation({ summary: "Remove a like from a design" })
+  @ApiNoContentResponse()
+  @ApiUnauthorizedResponse({ type: ErrorDto })
+  async unlikeTemplate(@CurrentAuth() { user }: AuthContext, @Param("templateId") id: string) {
+    await this.dashboard.unlikeTemplate(user.id, id);
+  }
 }

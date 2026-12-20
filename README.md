@@ -168,6 +168,8 @@ delete them without an account, and hosts choose which guests see which function
 | `PUT /api/me/viewed/:templateId` | anyone | Record a view when there is a session |
 | `GET /api/me/shortlist` | session | Active saved template UUIDs, newest first |
 | `PUT`/`DELETE /api/me/shortlist/:templateId` | session | Save or remove a template, idempotently (204) |
+| `GET /api/me/likes` | session | Active liked template UUIDs, newest first |
+| `PUT`/`DELETE /api/me/likes/:templateId` | session | Like or unlike a template independently of the shortlist (204) |
 | `POST /api/events` | anyone | Create an invitation. Returns `linkToken` (guests open `/i/<linkToken>`) and `manageToken`, shown once |
 | `GET /api/invites/:linkToken` | anyone with the link | What guests see; phone numbers only where `showPhone` is true |
 | `GET /api/events/:id` | manage token or owner | Load for editing, with `revision` |
@@ -183,8 +185,8 @@ delete them without an account, and hosts choose which guests see which function
 - Send the manage token in the `X-Manage-Token` header. Only its SHA-256 hash is stored.
 - An event holds the facts (people, venues, functions with their own date, time, place and dress
   code). A design shows them with a template. The migration seeds the `templates` table once.
-  Edit titles and statuses there. Only `ACTIVE` designs appear in the catalog, drafts, views
-  and shortlist. Existing guest links and owner edits still work for hidden designs.
+  Edit titles and statuses there. Only `ACTIVE` designs appear in the catalog, drafts, views,
+  likes and shortlist. Existing guest links and owner edits still work for hidden designs.
 - Use the template UUID in requests. Legacy slugs also work as inputs. Editor and dashboard
   responses include `templateId` and `templateSlug`. Guest links return `template.id` and `template.slug`.
 - The film editor saves its JSON fields in `drafts.details`. MP4 files are separate.
