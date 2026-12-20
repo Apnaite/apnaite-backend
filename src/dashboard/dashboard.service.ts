@@ -115,4 +115,23 @@ export class DashboardService {
   async removeFromShortlist(userId: string, key: string) {
     await this.prisma.userTemplateShortlist.deleteMany({ where: { userId, template: templateIdentity(key) } });
   }
+
+  async likes(userId: string) {
+    const rows = await this.prisma.userTemplateLike.findMany({
+      where: { userId, template: activeTemplates },
+      orderBy: [{ createdAt: "desc" }, { templateId: "asc" }],
+      select: { templateId: true },
+    });
+    return rows.map(({ templateId }) => templateId);
+  }
+
+  likeTemplate(userId: string, key: string) {
+    return this.writeForTemplate(key, (tx, templateId) =>
+      tx.userTemplateLike.createMany({ data: [{ userId, templateId }], skipDuplicates: true }),
+    );
+  }
+
+  async unlikeTemplate(userId: string, key: string) {
+    await this.prisma.userTemplateLike.deleteMany({ where: { userId, template: templateIdentity(key) } });
+  }
 }

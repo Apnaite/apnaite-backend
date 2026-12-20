@@ -3,6 +3,7 @@
 
 generator client {
   provider            = "prisma-client"
+  previewFeatures     = ["partialIndexes"]
   output              = "../src/generated/prisma"
   moduleFormat        = "esm"
   importFileExtension = "js"
@@ -37,6 +38,7 @@ model User {
   drafts          Draft[]
   templateViews   TemplateView[]
   shortlist       UserTemplateShortlist[]
+  templateLikes   UserTemplateLike[]
 
   @@index([createdIp, createdAt(sort: Desc)], map: "users_created_ip_idx")
   @@map("users")
@@ -340,8 +342,40 @@ model Template {
   drafts        Draft[]
   views         TemplateView[]
   shortlistedBy UserTemplateShortlist[]
+  likedBy       UserTemplateLike[]
+  audio         TemplateAudio[]
 
   @@map("templates")
+}
+
+/// Reusable local audio. Slugs are stable because published invitations store them.
+model AudioTrack {
+  id              String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug            String          @unique
+  title           String
+  audioUrl        String          @map("audio_url")
+  durationSeconds Int             @map("duration_seconds")
+  isActive        Boolean         @default(true) @map("is_active")
+  templates       TemplateAudio[]
+
+  @@map("audio_tracks")
+}
+
+/// A hidden default can play without appearing as an extra choice in the picker.
+model TemplateAudio {
+  templateId String     @map("template_id") @db.Uuid
+  template   Template   @relation(fields: [templateId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  audioId    String     @map("audio_id") @db.Uuid
+  audio      AudioTrack @relation(fields: [audioId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  isDefault  Boolean    @default(false) @map("is_default")
+  isVisible  Boolean    @default(true) @map("is_visible")
+  isActive   Boolean    @default(true) @map("is_active")
+  sortOrder  Int        @default(0) @map("sort_order")
+
+  @@id([templateId, audioId])
+  @@unique([templateId], map: "template_audio_active_default_key", where: raw("is_active AND is_default"))
+  @@index([audioId], map: "template_audio_audio_idx")
+  @@map("template_audio")
 }
 
 /// An event shown with a template, plus the host's choices for it.
@@ -578,4 +612,17 @@ model UserTemplateShortlist {
 
   @@id([userId, templateId])
   @@map("user_template_shortlist")
+}
+
+/// A reaction to a template, independent of saving it to the shortlist.
+model UserTemplateLike {
+  userId     String   @map("user_id") @db.Uuid
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  templateId String   @map("template_id") @db.Uuid
+  template   Template @relation(fields: [templateId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@id([userId, templateId])
+  @@index([templateId], map: "user_template_likes_template_idx")
+  @@map("user_template_likes")
 }
