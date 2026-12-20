@@ -10,6 +10,15 @@ export const activeTemplates = {
   format: { in: formats },
 } satisfies Prisma.TemplateWhereInput;
 
+export const likeFields = {
+  likeSeed: { select: { baseCount: true } },
+  _count: { select: { likedBy: true } },
+} satisfies Prisma.TemplateSelect;
+
+export function likeCount(template: Prisma.TemplateGetPayload<{ select: typeof likeFields }>) {
+  return (template.likeSeed?.baseCount ?? 0) + template._count.likedBy;
+}
+
 /** Accept old editor URLs and saved local drafts, but always store the UUID. */
 export function templateIdentity(key: string) {
   return uuidPattern.test(key) ? { id: key } : { slug: key };

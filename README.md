@@ -200,6 +200,15 @@ delete them without an account, and hosts choose which guests see which function
   `ALLOW` overrides, minus `DENY` overrides (`src/events/visibility.ts`). Guests only ever receive
   the functions they may see.
 
+## Template reactions
+
+The catalogue returns `likeCount` (starter likes plus unique real reactions) and
+`starterLikes` (the display-only part). Both like writes return the refreshed
+total in `X-Template-Likes` for active templates. Personal likes and shortlists
+only reflect real accounts. Existing and newly inserted designs get a single
+random starting count in `template_like_seeds`. Set `base_count` to zero to
+show only real reactions for a design. The insert trigger only runs on creation.
+
 ## Invitation music
 
 See [playlist queries](docs/template-audio-queries.sql) for inspecting tracks, assigning an alternative and changing a default.

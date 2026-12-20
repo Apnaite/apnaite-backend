@@ -39,10 +39,22 @@ test("catalogue visibility, host ownership and published links", { skip: !databa
       { id: card, format: "TWO_PAGE", slug: "card-" + card, title: "Card", occasions: ["WEDDING"] },
     ],
   });
+  const catalogue = await events.templates();
+  const baseline = catalogue.find((row) => row.id === video).starterLikes;
+  const paper = catalogue.find((row) => row.id === card);
+  assert.ok(baseline >= 7600 && baseline < 9600);
+  assert.ok(paper.starterLikes >= 1000 && paper.starterLikes < 2200);
+  assert.equal(paper.likeCount, paper.starterLikes);
+  assert.equal(await dashboard.totalLikes(video), baseline);
   const draft = { first: "Asha", second: "Kabir", omitted: [2], music: "diya" };
   await dashboard.saveDraft(owner, video, "Draft", draft);
   await dashboard.markViewed(owner, video);
   await Promise.all([dashboard.likeTemplate(owner, video), dashboard.likeTemplate(owner, video)]);
+  assert.equal(await dashboard.totalLikes(video), baseline + 1);
+  await dashboard.likeTemplate(other, video);
+  assert.equal((await events.templates()).find((row) => row.id === video).likeCount, baseline + 2);
+  await dashboard.unlikeTemplate(other, video);
+  assert.equal(await dashboard.totalLikes(video), baseline + 1);
   assert.deepEqual(await dashboard.likes(owner), [video]);
   assert.deepEqual(await dashboard.likes(other), []);
   assert.deepEqual(await dashboard.shortlist(owner), []);
@@ -78,6 +90,11 @@ test("catalogue visibility, host ownership and published links", { skip: !databa
   await dashboard.unlikeTemplate(owner, video);
   await dashboard.unlikeTemplate(owner, video);
   assert.deepEqual(await dashboard.likes(owner), []);
+
+  assert.equal(await dashboard.totalLikes(video), baseline);
+  await db.templateLikeSeed.delete({ where: { templateId: video } });
+  await dashboard.likeTemplate(owner, video);
+  assert.equal(await dashboard.totalLikes(video), 1);
 
   const content = {
     title: "Our wedding", date: "2028-05-01", people: [],

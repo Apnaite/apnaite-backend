@@ -11,7 +11,7 @@ import { DesignFormat, EventStatus, LinkKind, MemberRole } from "../generated/pr
 import { PrismaService } from "../prisma/prisma.service.js";
 import { parseEventContent, uuidPattern, type EventContent, type Story, type VenueInput } from "./event-input.js";
 import { audioDetails, availableAudio, resolveMusic, savedAudio } from "./audio.js";
-import { activeTemplates, lockActiveTemplate, templateDefinition } from "./templates.js";
+import { activeTemplates, likeCount, likeFields, lockActiveTemplate, templateDefinition } from "./templates.js";
 import { visibleFunctionIds } from "./visibility.js";
 import { EventAccess, type Credentials } from "./event-access.js";
 import { hashToken, newLinkToken, newManageToken } from "./tokens.js";
@@ -163,11 +163,13 @@ export class EventsService {
   async templates() {
     const templates = await this.prisma.template.findMany({
       where: activeTemplates,
-      include: { audio: availableAudio },
+      include: { audio: availableAudio, ...likeFields },
       orderBy: [{ title: "asc" }, { slug: "asc" }],
     });
     return templates.map((template) => ({
       ...templateDefinition(template),
+      likeCount: likeCount(template),
+      starterLikes: template.likeSeed?.baseCount ?? 0,
       audioTracks: template.audio.map(audioDetails),
     }));
   }

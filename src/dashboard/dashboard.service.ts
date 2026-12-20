@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
-import { activeTemplates, lockActiveTemplate, templateIdentity } from "../events/templates.js";
+import { activeTemplates, likeCount, likeFields, lockActiveTemplate, templateIdentity } from "../events/templates.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 
@@ -123,6 +123,14 @@ export class DashboardService {
       select: { templateId: true },
     });
     return rows.map(({ templateId }) => templateId);
+  }
+
+  async totalLikes(key: string) {
+    const template = await this.prisma.template.findUnique({
+      where: { ...templateIdentity(key), ...activeTemplates },
+      select: likeFields,
+    });
+    return template ? likeCount(template) : undefined;
   }
 
   likeTemplate(userId: string, key: string) {

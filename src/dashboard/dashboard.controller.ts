@@ -8,6 +8,7 @@ import {
   Param,
   Put,
   Req,
+  Res,
   UseGuards,
 } from "@nestjs/common";
 import {
@@ -22,6 +23,7 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from "@nestjs/swagger";
+import { HttpAdapterHost } from "@nestjs/core";
 import { ErrorDto } from "../auth/auth.dto.js";
 import { AuthGuard, type AuthContext, CurrentAuth, sessionToken } from "../auth/auth.guard.js";
 import { AuthService } from "../auth/auth.service.js";
@@ -43,6 +45,7 @@ export class DashboardController {
   constructor(
     private readonly dashboard: DashboardService,
     private readonly auth: AuthService,
+    private readonly adapterHost: HttpAdapterHost,
   ) {}
 
   @Get("drafts")
@@ -180,6 +183,11 @@ export class DashboardController {
     await this.dashboard.removeFromShortlist(user.id, id);
   }
 
+  private async sendLikeTotal(response: unknown, id: string) {
+    const count = await this.dashboard.totalLikes(id);
+    if (count !== undefined) this.adapterHost.httpAdapter.setHeader(response, "X-Template-Likes", String(count));
+  }
+
   @Get("likes")
   @UseGuards(AuthGuard)
   @ApiBearerAuth()
@@ -200,8 +208,13 @@ export class DashboardController {
   @ApiNoContentResponse()
   @ApiUnauthorizedResponse({ type: ErrorDto })
   @ApiNotFoundResponse({ description: "Unknown or inactive design.", type: ErrorDto })
-  async likeTemplate(@CurrentAuth() { user }: AuthContext, @Param("templateId") id: string) {
+  async likeTemplate(
+    @CurrentAuth() { user }: AuthContext,
+    @Param("templateId") id: string,
+    @Res({ passthrough: true }) response: unknown,
+  ) {
     await this.dashboard.likeTemplate(user.id, id);
+    await this.sendLikeTotal(response, id);
   }
 
   @Delete("likes/:templateId")
@@ -212,7 +225,12 @@ export class DashboardController {
   @ApiOperation({ summary: "Remove a like from a design" })
   @ApiNoContentResponse()
   @ApiUnauthorizedResponse({ type: ErrorDto })
-  async unlikeTemplate(@CurrentAuth() { user }: AuthContext, @Param("templateId") id: string) {
+  async unlikeTemplate(
+    @CurrentAuth() { user }: AuthContext,
+    @Param("templateId") id: string,
+    @Res({ passthrough: true }) response: unknown,
+  ) {
     await this.dashboard.unlikeTemplate(user.id, id);
+    await this.sendLikeTotal(response, id);
   }
 }
