@@ -8,8 +8,14 @@ export const draftLimits = {
 } as const;
 
 export class DraftSummaryDto {
-  @ApiProperty({ example: "lotus-dawn" })
+  @ApiProperty({ format: "uuid" })
   templateId!: string;
+
+  @ApiProperty({ example: "lotus-dawn" })
+  templateSlug!: string;
+
+  @ApiProperty({ example: "Lotus Dawn" })
+  templateTitle!: string;
 
   @ApiProperty({ example: "Ira & Dhruv", nullable: true })
   title!: string | null;
@@ -43,8 +49,14 @@ export class SaveDraftDto {
 }
 
 export class ViewedDesignDto {
-  @ApiProperty({ example: "lotus-dawn" })
+  @ApiProperty({ format: "uuid" })
   templateId!: string;
+
+  @ApiProperty({ example: "lotus-dawn" })
+  templateSlug!: string;
+
+  @ApiProperty({ example: "Lotus Dawn" })
+  templateTitle!: string;
 
   @ApiProperty()
   viewedAt!: Date;

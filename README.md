@@ -161,7 +161,13 @@ delete them without an account, and hosts choose which guests see which function
 
 | Endpoint | Who | What |
 | --- | --- | --- |
-| `GET /api/templates` | anyone | The designs an invitation can use |
+| `GET /api/templates` | anyone | Active animated, two-page and video templates with UUID, slug, title, format and rules. `X-Total-Count` is the active count. |
+| `GET /api/me/drafts` | session | Draft summaries across all three formats |
+| `GET`/`PUT`/`DELETE /api/me/drafts/:templateId` | session | Load, save or discard editor fields for one design |
+| `GET /api/me/viewed` | session | Recently opened designs |
+| `PUT /api/me/viewed/:templateId` | anyone | Record a view when there is a session |
+| `GET /api/me/shortlist` | session | Active saved template UUIDs, newest first |
+| `PUT`/`DELETE /api/me/shortlist/:templateId` | session | Save or remove a template, idempotently (204) |
 | `POST /api/events` | anyone | Create an invitation. Returns `linkToken` (guests open `/i/<linkToken>`) and `manageToken`, shown once |
 | `GET /api/invites/:linkToken` | anyone with the link | What guests see; phone numbers only where `showPhone` is true |
 | `GET /api/events/:id` | manage token or owner | Load for editing, with `revision` |
@@ -176,8 +182,15 @@ delete them without an account, and hosts choose which guests see which function
 
 - Send the manage token in the `X-Manage-Token` header. Only its SHA-256 hash is stored.
 - An event holds the facts (people, venues, functions with their own date, time, place and dress
-  code); a design shows them with a template. The template catalog lives in
-  `src/events/templates.ts` and is copied to the `templates` table when the API starts.
+  code). A design shows them with a template. The migration seeds the `templates` table once.
+  Edit titles and statuses there. Only `ACTIVE` designs appear in the catalog, drafts, views
+  and shortlist. Existing guest links and owner edits still work for hidden designs.
+- Use the template UUID in requests. Legacy slugs also work as inputs. Editor and dashboard
+  responses include `templateId` and `templateSlug`. Guest links return `template.id` and `template.slug`.
+- The film editor saves its JSON fields in `drafts.details`. MP4 files are separate.
+  Only animated invitations and two-page cards can be published through `POST /api/events`.
+- The UUID migration replaces text foreign keys in one transaction. Coordinate the API and web
+  rollout with the migration. Older servers expect a text primary key and must stop before the swap.
 - Function dates and times are wall-clock values in the event's time zone (`Asia/Kolkata` by
   default), so 5:30 pm stays 5:30 pm wherever the guest is.
 - Unknown events and wrong tokens get the same 404, so links can't be probed.
