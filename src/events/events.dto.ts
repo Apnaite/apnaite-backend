@@ -329,6 +329,12 @@ export class MyEventDto {
 }
 
 export class TemplateDto {
+  @ApiProperty({ description: "Display total including starter likes", minimum: 0 })
+  likeCount!: number;
+
+  @ApiProperty({ description: "Display-only starting count included in likeCount", minimum: 0 })
+  starterLikes!: number;
+
   @ApiProperty({ type: [AudioTrackDto], description: "Active visible choices and the active default, in display order." })
   audioTracks!: AudioTrackDto[];
 
