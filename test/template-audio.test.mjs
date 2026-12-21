@@ -129,3 +129,80 @@ test("template choices, publication and editing after retirement", { skip: !data
   await edit(4, visible);
   assert.equal((await guest()).customization.music, visible);
 });
+
+test("Qatra publishes an engagement with its catalogue soundtrack", { skip: !database }, async (t) => {
+  const url = new URL(database);
+  assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(url.hostname));
+  assert.match(url.pathname, /_test$/);
+  process.env.DATABASE_URL = database;
+  const db = new PrismaService();
+  const events = new EventsService(db);
+  let eventId;
+  t.after(async () => {
+    try {
+      if (eventId) await db.event.delete({ where: { id: eventId } });
+    } finally {
+      await db.$disconnect();
+    }
+  });
+
+  const template = (await events.templates()).find((row) => row.slug === "qatra");
+  assert.equal(template?.format, "ANIMATED");
+  assert.deepEqual(template.audioTracks.map((track) => track.slug), ["qatra", "chandni", "mogra"]);
+  assert.equal(template.audioTracks[0].isDefault, true);
+  const published = await events.create(template.id, {
+    title: "Aanya & Vihaan", date: "2028-05-01",
+    people: ["Aanya", "Vihaan"].map((displayName) => ({ role: "CELEBRANT", displayName })),
+    venue: { name: "Lake Palace", address: "Udaipur" },
+    functions: [{ name: "Engagement", date: "2028-05-01", startTime: "18:30" }],
+  }, { userId: null, ip: null });
+  eventId = published.eventId;
+  const guest = await events.guestView(published.linkToken);
+  assert.equal(guest.template.id, template.id);
+  assert.equal(guest.event.type, "ENGAGEMENT");
+  assert.equal(guest.customization.music, "qatra");
+  assert.deepEqual(guest.audioTracks.map((track) => track.url), ["/music/qatra.mp3"]);
+});
+
+test("Jaipur templates publish weddings with a shared default soundtrack", { skip: !database }, async (t) => {
+  const url = new URL(database);
+  assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(url.hostname));
+  assert.match(url.pathname, /_test$/);
+  process.env.DATABASE_URL = database;
+  const db = new PrismaService();
+  const events = new EventsService(db);
+  const eventIds = [];
+  t.after(async () => {
+    try {
+      await db.event.deleteMany({ where: { id: { in: eventIds } } });
+    } finally {
+      await db.$disconnect();
+    }
+  });
+
+  const catalogue = await events.templates();
+  for (const [slug, title] of Object.entries({
+    aks: "Aks", waqt: "Waqt", "first-print": "First Print", neel: "Neel",
+  })) {
+    const template = catalogue.find((row) => row.slug === slug);
+    assert.equal(template?.title, title);
+    assert.equal(template.format, "ANIMATED");
+    assert.deepEqual(template.occasions, ["WEDDING"]);
+    assert.equal(template.maxFunctions, 6);
+    assert.deepEqual(template.rules, { celebrants: 2, family: true, gallery: true });
+    assert.deepEqual(template.audioTracks.map((track) => track.slug), ["aks", "chandni", "mogra"]);
+    assert.equal(template.audioTracks[0].isDefault, true);
+    assert.equal(template.audioTracks[0].durationSeconds, 50);
+
+    const published = await events.create(template.id, {
+      ...content,
+      people: ["Sahiba", "Armaan"].map((displayName) => ({ role: "CELEBRANT", displayName })),
+    }, { userId: null, ip: null });
+    eventIds.push(published.eventId);
+    const guest = await events.guestView(published.linkToken);
+    assert.equal(guest.template.id, template.id);
+    assert.equal(guest.event.type, "WEDDING");
+    assert.equal(guest.customization.music, "aks");
+    assert.deepEqual(guest.audioTracks.map((track) => track.url), ["/music/aks.mp3"]);
+  }
+});
