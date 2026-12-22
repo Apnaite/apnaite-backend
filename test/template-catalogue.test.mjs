@@ -113,3 +113,52 @@ test("catalogue visibility, host ownership and published links", { skip: !databa
   assert.equal(guest.template.id, card);
   assert.equal(guest.template.slug, "card-" + card);
 });
+
+test("the ten invitation films expose individual scores and restore independent video drafts", { skip: !database }, async (t) => {
+  const url = new URL(database);
+  assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(url.hostname));
+  assert.match(url.pathname, /_test$/);
+  process.env.DATABASE_URL = database;
+  const db = new PrismaService();
+  const dashboard = new DashboardService(db);
+  const host = randomUUID();
+  t.after(async () => {
+    try {
+      await db.user.deleteMany({ where: { id: host } });
+    } finally {
+      await db.$disconnect();
+    }
+  });
+
+  await db.user.create({ data: { id: host, type: "ANONYMOUS" } });
+  const films = {
+    sawan: "Saawan", heera: "Heera", udaan: "Udaan", mayur: "Mayur", marquee: "Marquee",
+    raag: "Raag", arcade: "Arcade", fold: "Fold", baraat: "Haathi", reef: "Reef",
+  };
+  const catalogue = await new EventsService(db).templates();
+  for (const [slug, title] of Object.entries(films)) {
+    const film = catalogue.find((item) => item.slug === slug);
+    assert.equal(film?.format, "VIDEO", slug);
+    assert.equal(film.title, title);
+    assert.equal(film.maxFunctions, 1);
+    assert.equal(film.rules.celebrants, 2);
+    assert.deepEqual(film.occasions, [slug === "heera" || slug === "fold" ? "ENGAGEMENT" : "WEDDING"]);
+    assert.deepEqual(film.audioTracks.map((track) => track.slug), [slug, "diya", "lagoon"]);
+    const [score] = film.audioTracks;
+    assert.ok(score.isDefault && score.isVisible);
+    assert.equal(score.url, "/films/" + slug + ".mp3");
+    assert.equal(score.durationSeconds, 24);
+
+    const details = {
+      first: "Ananya", second: "Veer", music: score.slug, omitted: [],
+      city: "Kochi", occasion: film.occasions[0] === "WEDDING" ? "Wedding" : "Engagement",
+      welcome: "Together forever", closing: "Celebrate with us",
+      events: { 2: { date: "2028-09-15", time: "18:45", venue: "The Lake House", same: false } },
+    };
+    await dashboard.saveDraft(host, film.id, title, details);
+    const restored = await dashboard.draft(host, slug);
+    assert.equal(restored.templateId, film.id);
+    assert.deepEqual(restored.details, details);
+  }
+  assert.deepEqual((await dashboard.drafts(host)).map((d) => d.templateSlug).sort(), Object.keys(films).sort());
+});
