@@ -43,6 +43,11 @@ export class VerifyCodeDto {
   name?: string;
 }
 
+export class GoogleSignInDto {
+  @ApiProperty({ description: "The ID token (`credential`) from Google's sign-in button." })
+  credential!: string;
+}
+
 export class UpdateMeDto {
   @ApiProperty({ example: "Ira Sharma", minLength: 1, maxLength: 60 })
   name!: string;
@@ -54,11 +59,11 @@ export class UserDto {
 
   @ApiProperty({
     enum: UserType,
-    description: "ANONYMOUS: made on a visitor's first save, no phone yet.",
+    description: "ANONYMOUS: made on a visitor's first save, not signed in yet.",
   })
   type!: UserType;
 
-  @ApiProperty({ type: String, example: "+919876543210", nullable: true, description: "Null when ANONYMOUS." })
+  @ApiProperty({ type: String, example: "+919876543210", nullable: true, description: "Null when ANONYMOUS or signed up with Google." })
   phone!: string | null;
 
   @ApiProperty({ type: String, nullable: true, example: "Ira Sharma" })
@@ -73,7 +78,7 @@ export class UserResponseDto {
   user!: UserDto;
 }
 
-export class VerifyCodeResponseDto extends UserResponseDto {
+export class SignInResponseDto extends UserResponseDto {
   @ApiProperty({
     description: "Session token. Send it as `Authorization: Bearer <accessToken>`; browsers also get it as a cookie.",
     example: "rOQAAmrWpxLNvjVQCzom9Y5wI7zy9eiym80rqGYvBa8",
