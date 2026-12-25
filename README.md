@@ -106,6 +106,7 @@ See `.env.example`.
 | `FRONTEND_ORIGINS`    | Comma-separated origins allowed by CORS and CSRF                                            |
 | `OTP_DELIVERY`        | `console`: codes printed in the API log (development only). `disabled`: sign-in off, the production default |
 | `DEV_OTP_CODE`        | Development login code, `111111` by default; empty for random codes. Only with `console`    |
+| `GOOGLE_CLIENT_ID`    | Sign in with Google: the OAuth client ID. Unset: `POST /api/auth/google` answers 503        |
 | `COOKIE_SECURE`       | `true` adds the `Secure` flag to the session cookie (default in production)                 |
 | `SWAGGER`             | `true`/`false` to force the docs on or off (default: on except in production)               |
 | `TRUST_PROXY_HOPS`    | Proxies that append the client address to `X-Forwarded-For` (default `0`; see `.env.example`) |
@@ -114,7 +115,21 @@ See `.env.example`.
 
 ## Authentication
 
-Phone number + one-time code; the same flow signs up and logs in.
+Two ways in, both sign up and log in, and both keep what an anonymous visitor made.
+
+### Google
+
+`POST /api/auth/google` `{ "credential" }`: the ID token from Google's button on the website. The
+API checks its signature, issuer, expiry and that it was made for `GOOGLE_CLIENT_ID`, then answers
+like `otp/verify` below. Accounts are matched by Google's permanent id in `user_identities`, never
+by email. Needs the `add_user_identities` migration.
+
+In Google Cloud Console → Google Auth Platform → Clients, create a **Web application** client and
+list each site under **Authorized JavaScript origins** (for local work both `http://localhost` and
+`http://localhost:3000`). No redirect URI or client secret is needed. Put the client ID here and
+in the website's `NEXT_PUBLIC_GOOGLE_CLIENT_ID`.
+
+### Phone number + one-time code
 
 1. `POST /api/auth/otp/request` `{ "phone": "98765 43210" }`: "sends" a code.
 2. `POST /api/auth/otp/verify` `{ "phone", "code", "name"? }`: creates the account if new and
@@ -253,7 +268,8 @@ client during the Vercel build.
    | `FRONTEND_ORIGINS` | The website's address, e.g. `https://apnaite.vercel.app`    |
    | `NODE_ENV`         | `production`                                                |
 
-   Sign-in stays off (`OTP_DELIVERY=disabled`) until an SMS or WhatsApp provider is added;
+   Add `GOOGLE_CLIENT_ID` to turn on Google sign-in. Phone codes stay off
+   (`OTP_DELIVERY=disabled`) until an SMS or WhatsApp provider is added;
    creating, editing and sharing invitations work without it. Swagger is off.
 4. **Website**: on the web project, set `APNAITE_API_ORIGIN` to the API's Vercel address and
    redeploy. The browser keeps talking only to the website, which forwards `/api`.
@@ -269,7 +285,7 @@ src/
   main.ts             app setup: CORS, CSRF, security headers, Swagger
   config.ts           reads and checks environment variables
   prisma/             PrismaService (inject it anywhere)
-  auth/               phone OTP sign up / log in, sessions, AuthGuard
+  auth/               Google and phone OTP sign in, sessions, AuthGuard
   events/             invitations: templates, events, guest links (see docs/)
   client-ip.ts        the client address for rate limits, behind proxies
   generated/prisma/   Prisma Client (generated, not committed)

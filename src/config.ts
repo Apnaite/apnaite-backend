@@ -52,8 +52,14 @@ export function authConfig() {
     throw new Error("DEV_OTP_CODE must be 6 digits, or empty for random codes.");
   }
 
+  // Sign in with Google. Unset: the route answers 503.
+  const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim() || null;
+  if (googleClientId && !googleClientId.endsWith(".apps.googleusercontent.com")) {
+    throw new Error("GOOGLE_CLIENT_ID must end with .apps.googleusercontent.com.");
+  }
+
   const secure = process.env.COOKIE_SECURE ? process.env.COOKIE_SECURE === "true" : isProduction;
-  return { delivery, cookieSecure: secure, devOtpCode: devOtpCode || null } as const;
+  return { delivery, cookieSecure: secure, devOtpCode: devOtpCode || null, googleClientId } as const;
 }
 
 /** Swagger UI at /api/docs: on by default in development, off in production. */

@@ -8,8 +8,9 @@ import {
 } from "@nestjs/common";
 import { authConfig } from "../config.js";
 import type { Prisma, User as UserRecord } from "../generated/prisma/client.js";
-import { UserType } from "../generated/prisma/enums.js";
+import { IdentityProvider, UserType } from "../generated/prisma/enums.js";
 import { PrismaService } from "../prisma/prisma.service.js";
+import { GoogleVerifier } from "./google-verifier.js";
 import { OtpSender } from "./otp-sender.js";
 
 export const otpLength = 6;
@@ -46,7 +47,7 @@ const lastSeenPrecisionMs = 5 * 60 * 1000;
 export interface User {
   id: string;
   type: UserType;
-  /** Null for an anonymous user. */
+  /** Null for an anonymous user, and for one who signed up with Google. */
   phone: string | null;
   name: string | null;
   createdAt: Date;
@@ -104,6 +105,47 @@ async function mergeUsers(tx: Tx, fromId: string, toId: string) {
   await tx.user.delete({ where: { id: fromId } });
 }
 
+/**
+ * Opens a session for someone who proved who they are. `existing` is their account, or null the
+ * first time. An anonymous visitor's account becomes the new one or is merged into `existing`.
+ */
+async function enterAccount(
+  tx: Tx,
+  { existing, visitorId, details, name, meta }: {
+    existing: UserRecord | null;
+    visitorId: string | null;
+    details: Pick<Prisma.UserUncheckedCreateInput, "phone" | "phoneVerifiedAt">;
+    name: string | null;
+    meta: SessionMeta;
+  },
+) {
+  const visitor = visitorId
+    ? await tx.user.findFirst({ where: { id: visitorId, type: UserType.ANONYMOUS } })
+    : null;
+  const registered = { ...details, type: UserType.REGISTERED };
+  let user: UserRecord;
+  if (existing) {
+    user = existing;
+    if (visitor) await mergeUsers(tx, visitor.id, existing.id);
+  } else if (visitor) {
+    // The year-long anonymous session ends; the session below replaces it.
+    await tx.session.updateMany({
+      where: { userId: visitor.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    user = await tx.user.update({
+      where: { id: visitor.id },
+      data: { ...registered, name: name ?? visitor.name, createdIp: visitor.createdIp ?? meta.ip },
+    });
+  } else {
+    user = await tx.user.create({ data: { ...registered, name, createdIp: meta.ip } });
+  }
+
+  const token = randomBytes(32).toString("base64url");
+  await openSession(tx, user.id, token, meta, sessionTtlSeconds);
+  return { token, user: toUser(user), isNewUser: !existing };
+}
+
 function sha256(value: string) {
   return createHash("sha256").update(value).digest();
 }
@@ -129,6 +171,7 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly sender: OtpSender,
+    private readonly google: GoogleVerifier,
   ) {}
 
   /** Sends a new login code to `phone`. The same call serves sign up and log in. */
@@ -262,7 +305,6 @@ export class AuthService {
       throw new BadRequestException("That code isn’t right. Check the latest message and try again.");
     }
 
-    const token = randomBytes(32).toString("base64url");
     return this.prisma.$transaction(async (tx) => {
       // Only one request can use the code, even if two arrive together.
       const used = await tx.otpChallenge.updateMany({
@@ -273,31 +315,44 @@ export class AuthService {
         throw new BadRequestException("This code was already used. Ask for a new one.");
       }
 
-      const existing = await tx.user.findUnique({ where: { phone } });
-      const visitor = visitorId
-        ? await tx.user.findFirst({ where: { id: visitorId, type: UserType.ANONYMOUS } })
-        : null;
-      const registered = { type: UserType.REGISTERED, phone, phoneVerifiedAt: new Date() };
-      let user: UserRecord;
-      if (existing) {
-        user = existing;
-        if (visitor) await mergeUsers(tx, visitor.id, existing.id);
-      } else if (visitor) {
-        // The year-long anonymous session ends; the session below replaces it.
-        await tx.session.updateMany({
-          where: { userId: visitor.id, revokedAt: null },
-          data: { revokedAt: new Date() },
-        });
-        user = await tx.user.update({
-          where: { id: visitor.id },
-          data: { ...registered, name: name ?? visitor.name, createdIp: visitor.createdIp ?? meta.ip },
-        });
-      } else {
-        user = await tx.user.create({ data: { ...registered, name, createdIp: meta.ip } });
-      }
+      return enterAccount(tx, {
+        existing: await tx.user.findUnique({ where: { phone } }),
+        visitorId,
+        details: { phone, phoneVerifiedAt: new Date() },
+        name,
+        meta,
+      });
+    });
+  }
 
-      await openSession(tx, user.id, token, meta, sessionTtlSeconds);
-      return { token, user: toUser(user), isNewUser: !existing };
+  /**
+   * Signs in with a Google ID token, creating the account the first time. `visitorId` works as
+   * in `verifyCode`: what an anonymous visitor made comes along.
+   */
+  async signInWithGoogle(credential: string, meta: SessionMeta, visitorId: string | null = null) {
+    const { subject, email, name } = await this.google.verify(credential);
+    const key = { provider: IdentityProvider.GOOGLE, subject };
+
+    return this.prisma.$transaction(async (tx) => {
+      // One first sign-in per Google account at a time, so a double click makes one user.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"google:" + subject}))`;
+      const identity = await tx.userIdentity.findUnique({
+        where: { provider_subject: key },
+        include: { user: true },
+      });
+      const result = await enterAccount(tx, {
+        existing: identity?.user ?? null,
+        visitorId,
+        details: {},
+        name,
+        meta,
+      });
+      if (!identity) {
+        await tx.userIdentity.create({ data: { ...key, email, userId: result.user.id } });
+      } else if (email && email !== identity.email) {
+        await tx.userIdentity.update({ where: { id: identity.id }, data: { email } });
+      }
+      return result;
     });
   }
 

@@ -20,6 +20,7 @@ import {
   ApiNoContentResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
@@ -29,12 +30,13 @@ import { authConfig } from "../config.js";
 import {
   AnonymousResponseDto,
   ErrorDto,
+  GoogleSignInDto,
   RequestCodeDto,
   RequestCodeResponseDto,
+  SignInResponseDto,
   UpdateMeDto,
   UserResponseDto,
   VerifyCodeDto,
-  VerifyCodeResponseDto,
 } from "./auth.dto.js";
 import {
   AuthGuard,
@@ -131,7 +133,7 @@ export class AuthController {
       "has an account.",
   })
   @ApiBody({ type: VerifyCodeDto })
-  @ApiOkResponse({ type: VerifyCodeResponseDto })
+  @ApiOkResponse({ type: SignInResponseDto })
   @ApiBadRequestResponse({ description: "Wrong, expired or used code.", type: ErrorDto })
   async verifyCode(
     @Body() body: unknown,
@@ -148,29 +150,44 @@ export class AuthController {
 
     // An anonymous visitor signing in keeps what they made: see AuthService.verifyCode.
     const visitor = await this.currentSession(request);
-    const { token, user, isNewUser } = await this.auth.verifyCode(
+    const result = await this.auth.verifyCode(
       phone,
       code,
       name,
       { ip: clientIp(request), userAgent: header(request, "user-agent") },
       visitor?.user.id ?? null,
     );
-    this.adapterHost.httpAdapter.setCookie(response, sessionCookie, token, {
-      ...this.cookieOptions,
-      maxAge: sessionTtlSeconds,
-    });
-    return {
-      accessToken: token,
-      tokenType: "Bearer",
-      expiresInSeconds: sessionTtlSeconds,
-      user,
-      isNewUser,
-      needsName: !user.name,
-    };
+    return this.signedIn(response, result);
+  }
+
+  /** Sign up or log in with the ID token from Google's button. Same answer as `verifyCode`. */
+  @Post("google")
+  @HttpCode(200)
+  @ApiOperation({ summary: "Sign up or log in with Google" })
+  @ApiBody({ type: GoogleSignInDto })
+  @ApiOkResponse({ type: SignInResponseDto })
+  @ApiBadRequestResponse({ description: "Missing, expired or invalid token.", type: ErrorDto })
+  @ApiServiceUnavailableResponse({ description: "GOOGLE_CLIENT_ID is not set.", type: ErrorDto })
+  async google(
+    @Body() body: unknown,
+    @Req() request: ClientRequest,
+    @Res({ passthrough: true }) response: unknown,
+  ) {
+    const { credential } = fields(body);
+    if (typeof credential !== "string" || !credential || credential.length > 4096) {
+      throw new BadRequestException("Send the credential from Google.");
+    }
+    const visitor = await this.currentSession(request);
+    const result = await this.auth.signInWithGoogle(
+      credential,
+      { ip: clientIp(request), userAgent: header(request, "user-agent") },
+      visitor?.user.id ?? null,
+    );
+    return this.signedIn(response, result);
   }
 
   /**
-   * For visitors who have not signed in: an account without a phone, made the first time they
+   * For visitors who have not signed in: an account made the first time they
    * save something. It uses the same cookie and bearer token as a login.
    */
   @Post("anonymous")
@@ -202,6 +219,25 @@ export class AuthController {
       accessToken: token,
       tokenType: "Bearer",
       expiresInSeconds: anonymousSessionTtlSeconds,
+    };
+  }
+
+  /** Sets the session cookie and builds the answer to a successful sign-in. */
+  private signedIn(
+    response: unknown,
+    { token, user, isNewUser }: Awaited<ReturnType<AuthService["verifyCode"]>>,
+  ) {
+    this.adapterHost.httpAdapter.setCookie(response, sessionCookie, token, {
+      ...this.cookieOptions,
+      maxAge: sessionTtlSeconds,
+    });
+    return {
+      accessToken: token,
+      tokenType: "Bearer",
+      expiresInSeconds: sessionTtlSeconds,
+      user,
+      isNewUser,
+      needsName: !user.name,
     };
   }
 
