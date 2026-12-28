@@ -119,6 +119,9 @@ export class StoryDto {
 
   @ApiPropertyOptional({ example: "Join us for the pheras at sunset.", maxLength: limits.note })
   note?: string;
+
+  @ApiPropertyOptional({ example: "A shuttle leaves the hotel at 4 pm.", maxLength: limits.travel })
+  travel?: string;
 }
 
 export class CustomizationDto {

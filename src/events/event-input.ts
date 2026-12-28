@@ -25,6 +25,7 @@ export const limits = {
   hosts: 120,
   blessing: 85,
   note: 160,
+  travel: 320,
 } as const;
 
 export interface VenueInput {
@@ -72,6 +73,7 @@ export interface FunctionInput {
 export interface Story {
   family?: { hosts: string; blessings: [string, string] };
   note?: string;
+  travel?: string;
 }
 
 export interface EventContent {
@@ -301,6 +303,8 @@ function story(value: unknown, template: TemplateDefinition): Story | null {
   }
   const note = optionalText(fields.note, "story.note", limits.note);
   if (note) result.note = note;
+  const travel = optionalText(fields.travel, "story.travel", limits.travel);
+  if (travel) result.travel = travel;
   return Object.keys(result).length ? result : null;
 }
 
