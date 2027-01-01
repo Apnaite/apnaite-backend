@@ -101,7 +101,7 @@ export class SentDto {
   lastSentAt!: Date;
 }
 
-class FunctionSummaryDto {
+export class FunctionSummaryDto {
   @ApiProperty({ format: "uuid" })
   id!: string;
 

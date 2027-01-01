@@ -5,10 +5,12 @@ import { EventAccess } from "./event-access.js";
 import { EventsService } from "./events.service.js";
 import { GuestsController } from "./guests.controller.js";
 import { GuestsService } from "./guests.service.js";
+import { RsvpsController } from "./rsvps.controller.js";
+import { RsvpsService } from "./rsvps.service.js";
 
 @Module({
   imports: [AuthModule],
-  controllers: [EventsController, InvitesController, TemplatesController, GuestsController],
-  providers: [EventsService, GuestsService, EventAccess],
+  controllers: [EventsController, InvitesController, TemplatesController, GuestsController, RsvpsController],
+  providers: [EventsService, GuestsService, RsvpsService, EventAccess],
 })
 export class EventsModule {}
