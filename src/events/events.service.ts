@@ -159,6 +159,22 @@ function uniqueViolation(error: unknown) {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 }
 
+/** Both full edits and privacy changes must win the same revision check before touching the design. */
+async function advanceRevision(
+  tx: Tx,
+  eventId: string,
+  revision: number,
+  fields: Prisma.EventUncheckedUpdateManyInput = {},
+) {
+  const { count } = await tx.event.updateMany({
+    where: { id: eventId, revision, status: { not: EventStatus.DELETED } },
+    data: { ...fields, revision: { increment: 1 } },
+  });
+  if (count === 0) {
+    throw new ConflictException("This invitation was changed somewhere else. Reload it to see the latest version.");
+  }
+}
+
 @Injectable()
 export class EventsService {
   private readonly createLimit = createLimitPerHour();
@@ -179,7 +195,7 @@ export class EventsService {
     }));
   }
 
-  /** Saves a new invitation and its open guest link. The manage token is only returned here. */
+  /** Saves a new invitation and its open guest link. The initial manage token is shown once. */
   async create(
     templateKey: string,
     body: unknown,
@@ -225,7 +241,11 @@ export class EventsService {
                 create: {
                   templateId: template.id,
                   templateVersion: template.version,
-                  customization: { ...content.customization, music },
+                  customization: {
+                    ...(template.format === DesignFormat.ANIMATED && { showPreviewDetails: true }),
+                    ...content.customization,
+                    music,
+                  },
                   isDefault: true,
                 },
               },
@@ -268,6 +288,22 @@ export class EventsService {
     return { event, template: templateDefinition(template) };
   }
 
+  /** A session owner can replace a lost edit link. Never accept the previous key as proof of ownership. */
+  async rotateManageLink(eventId: string, userId: string) {
+    if (!uuidPattern.test(eventId) || !userId) notFound();
+    const manageToken = newManageToken();
+    const { count } = await this.prisma.event.updateMany({
+      where: {
+        id: eventId,
+        status: { not: EventStatus.DELETED },
+        members: { some: { userId, role: MemberRole.OWNER } },
+      },
+      data: { manageTokenHash: hashToken(manageToken) },
+    });
+    if (count !== 1) notFound();
+    return { manageToken };
+  }
+
   /** What the host's edit page shows. */
   async manageView({ event, template }: Awaited<ReturnType<EventsService["findEditable"]>>) {
     const content = contentOf(event);
@@ -283,6 +319,7 @@ export class EventsService {
     return {
       audioTracks,
       id: event.id,
+      canRotateManageLink: event.members?.some(({ role }) => role === MemberRole.OWNER) ?? false,
       templateId: template.id,
       templateSlug: template.slug,
       status: event.status,
@@ -294,34 +331,51 @@ export class EventsService {
     };
   }
 
+  /** A link preview toggle never rewrites people, venues, functions or the saved audio choice. */
+  async updateLinkPreview(eventId: string, revision: number, showPreviewDetails: boolean) {
+    return this.prisma.$transaction(async (tx) => {
+      await advanceRevision(tx, eventId, revision);
+      const design = await tx.design.findFirst({
+        where: { eventId, isDefault: true },
+        select: { id: true, customization: true, template: { select: { format: true } } },
+      });
+      if (!design) notFound();
+      if (design.template.format !== DesignFormat.ANIMATED) {
+        throw new BadRequestException("Link preview settings require an animated invitation.");
+      }
+      const customization = design.customization as EventContent["customization"];
+      await tx.design.update({
+        where: { id: design.id },
+        data: { customization: { ...customization, showPreviewDetails } },
+      });
+      return { revision: revision + 1, showPreviewDetails };
+    });
+  }
+
   /** Replaces the content. `revision` must be the one the host started editing from. */
   async replace(eventId: string, revision: number, content: EventContent) {
     await this.prisma.$transaction(async (tx) => {
-      const { count } = await tx.event.updateMany({
-        where: { id: eventId, revision, status: { not: EventStatus.DELETED } },
-        data: {
-          title: content.title,
-          date: day(content.date),
-          timezone: content.timezone,
-          story: storyJson(content.story),
-          revision: { increment: 1 },
-          primaryVenueId: null,
-        },
+      await advanceRevision(tx, eventId, revision, {
+        title: content.title,
+        date: day(content.date),
+        timezone: content.timezone,
+        story: storyJson(content.story),
+        primaryVenueId: null,
       });
-      if (count === 0) {
-        throw new ConflictException(
-          "This invitation was changed somewhere else. Reload it to see the latest version.",
-        );
-      }
       const design = await tx.design.findFirstOrThrow({
         where: { eventId, isDefault: true },
         select: { id: true, templateId: true, customization: true },
       });
-      const previous = (design.customization as EventContent["customization"])?.music;
-      const music = await resolveMusic(tx, design.templateId, content.customization.music, previous);
+      const previous = design.customization as EventContent["customization"];
+      const music = await resolveMusic(tx, design.templateId, content.customization.music, previous?.music);
+      // Older clients may omit the preference. Never apply the creation default on edit.
+      const customization = { ...content.customization, music };
+      if (customization.showPreviewDetails === undefined && typeof previous?.showPreviewDetails === "boolean") {
+        customization.showPreviewDetails = previous.showPreviewDetails;
+      }
       await tx.design.update({
         where: { id: design.id },
-        data: { customization: { ...content.customization, music } },
+        data: { customization },
       });
       await writeContent(tx, eventId, content);
     });
@@ -376,9 +430,10 @@ export class EventsService {
     const seen = new Set(linkFunctionIds(link));
 
     const content = contentOf({ ...event, designs: [design] });
+    const { galleryUrl, music, showPreviewDetails } = content.customization;
     return {
       template: { id: template.id, slug: template.slug, format: template.format, version: design.templateVersion },
-      audioTracks: await savedAudio(this.prisma, template.id, content.customization.music),
+      audioTracks: await savedAudio(this.prisma, template.id, music),
       link: { kind: link.kind },
       // Personal links greet the guest; group names ("Far relatives") are never shown.
       viewer: guest
@@ -391,6 +446,12 @@ export class EventsService {
         : null,
       event: { type: event.type, status: event.status, revision: event.revision },
       ...content,
+      // The inviting side is editor state. Legacy invitations without a saved setting stay private.
+      customization: {
+        ...(galleryUrl && { galleryUrl }),
+        ...(music && { music }),
+        ...(template.format === DesignFormat.ANIMATED && { showPreviewDetails: showPreviewDetails === true }),
+      },
       functions: content.functions.filter(({ id }) => seen.has(id)),
       people: content.people.map(({ phone, showPhone, ...person }) => ({
         ...person,
@@ -421,13 +482,14 @@ export class EventsService {
         title: true,
         type: true,
         status: true,
+        revision: true,
         date: true,
         createdAt: true,
         members: { where: { userId }, select: { role: true } },
         designs: {
           where: { isDefault: true },
           take: 1,
-          select: { templateId: true, template: { select: { slug: true } } },
+          select: { templateId: true, customization: true, template: { select: { slug: true } } },
         },
         links: {
           where: { kind: LinkKind.OPEN, revokedAt: null },
@@ -443,6 +505,7 @@ export class EventsService {
       role: members[0].role,
       templateId: designs[0]?.templateId ?? null,
       templateSlug: designs[0]?.template.slug ?? null,
+      showPreviewDetails: (designs[0]?.customization as EventContent["customization"])?.showPreviewDetails === true,
       linkToken: links[0]?.token ?? null,
     }));
   }
