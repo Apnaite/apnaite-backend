@@ -12,6 +12,7 @@ import { PrismaService } from "../prisma/prisma.service.js";
 import { parseEventContent, uuidPattern, type EventContent, type Story, type VenueInput } from "./event-input.js";
 import { audioDetails, availableAudio, resolveMusic, savedAudio } from "./audio.js";
 import { activeTemplates, likeCount, likeFields, lockActiveTemplate, templateDefinition } from "./templates.js";
+import { removeFromSelections } from "./function-links.js";
 import { linkFunctionIds } from "./visibility.js";
 import { EventAccess, type Credentials } from "./event-access.js";
 import { hashToken, newLinkToken, newManageToken } from "./tokens.js";
@@ -89,7 +90,11 @@ async function writeContent(tx: Tx, eventId: string, content: EventContent) {
     throw new BadRequestException("functions: An id belongs to another invitation.");
   }
   const existing = new Set(known.map(({ id }) => id));
-  await tx.eventFunction.deleteMany({ where: { eventId, id: { notIn: sentIds } } });
+  const removed = [...existing].filter((id) => !sentIds.includes(id));
+  if (removed.length) {
+    await removeFromSelections(tx, eventId, removed);
+    await tx.eventFunction.deleteMany({ where: { eventId, id: { in: removed } } });
+  }
 
   for (const [position, item] of content.functions.entries()) {
     const { id, location, schedule, date, ...fields } = item;

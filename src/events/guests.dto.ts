@@ -201,6 +201,22 @@ class GuestDto extends LinkStateDto {
   lastSentAt!: Date | null;
 }
 
+class FunctionLinkDto {
+  @ApiProperty({ enum: ["ALL", "FRIENDS", "MAIN"] })
+  kind!: "ALL" | "FRIENDS" | "MAIN";
+
+  @ApiProperty({ type: [String], format: "uuid" })
+  functionIds!: string[];
+
+  @ApiProperty()
+  linkToken!: string;
+}
+
+export class FunctionLinksDto {
+  @ApiProperty({ type: [FunctionLinkDto] })
+  links!: FunctionLinkDto[];
+}
+
 export class GuestListDto {
   @ApiProperty({ type: [FunctionSummaryDto] })
   functions!: FunctionSummaryDto[];

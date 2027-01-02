@@ -3,6 +3,7 @@ import { Prisma } from "../generated/prisma/client.js";
 import { Channel, LinkKind, type FunctionAudience } from "../generated/prisma/enums.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { invitationNotFound } from "./event-access.js";
+import { ensureFunctionLinks, removeFromSelections } from "./function-links.js";
 import { guestLimits, type GroupInput, type GuestInput } from "./guest-input.js";
 import { newLinkToken } from "./tokens.js";
 import { visibleFunctionIds } from "./visibility.js";
@@ -124,11 +125,20 @@ export class GuestsService {
   }
 
   async setAudience(eventId: string, functionId: string, audience: FunctionAudience) {
-    const { count } = await this.prisma.eventFunction.updateMany({
-      where: { id: functionId, eventId },
-      data: { audience },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM events WHERE id = ${eventId}::uuid FOR UPDATE`;
+      const item = await tx.eventFunction.findFirst({ where: { id: functionId, eventId } });
+      if (!item) invitationNotFound();
+      if (item.audience === audience) return;
+      await tx.eventFunction.update({ where: { id: functionId }, data: { audience } });
+      if (audience === "RESTRICTED") {
+        await removeFromSelections(tx, eventId, [functionId]);
+      }
     });
-    if (count === 0) invitationNotFound();
+  }
+
+  functionLinks(eventId: string) {
+    return this.prisma.$transaction((tx) => ensureFunctionLinks(tx, eventId));
   }
 
   // ------------------------------------------------------------------ groups
