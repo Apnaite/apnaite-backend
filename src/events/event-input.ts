@@ -52,7 +52,7 @@ export interface ScheduleItemInput {
 
 export interface FunctionInput {
   /**
-   * Keeps a function the same across edits, so guest access (and later RSVPs) stay attached.
+   * Keeps a function the same across edits, so guest access (and RSVPs) stay attached.
    * Editors may also choose the id of a new function. Null: the server picks one.
    */
   id: string | null;
@@ -107,7 +107,7 @@ function array(value: unknown, path: string, max: number) {
 }
 
 /** Trimmed text, or null when empty or absent. */
-function optionalText(value: unknown, path: string, max: number) {
+export function optionalText(value: unknown, path: string, max: number) {
   if (value === undefined || value === null) return null;
   if (typeof value !== "string") fail(path, "Send text.");
   // Postgres text can't hold NUL, and other control characters have no place on an invitation.
@@ -119,7 +119,7 @@ function optionalText(value: unknown, path: string, max: number) {
   return text || null;
 }
 
-function text(value: unknown, path: string, max: number) {
+export function text(value: unknown, path: string, max: number) {
   return optionalText(value, path, max) ?? fail(path, "Required.");
 }
 

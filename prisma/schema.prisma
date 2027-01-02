@@ -307,6 +307,7 @@ model EventFunction {
   schedule  FunctionScheduleItem[]
   groups    GroupFunction[]
   overrides GuestFunctionOverride[]
+  replies   RsvpAnswer[]
 
   @@index([eventId, position], map: "event_functions_event_idx")
   @@map("event_functions")
@@ -464,6 +465,7 @@ model InviteLink {
   openCount     Int         @default(0) @map("open_count")
 
   deliveries Delivery[]
+  replies    Rsvp[]
 
   @@index([eventId], map: "invite_links_event_idx")
   @@index([guestId], map: "invite_links_guest_idx")
@@ -528,6 +530,7 @@ model Guest {
   overrides  GuestFunctionOverride[]
   links      InviteLink[]
   deliveries Delivery[]
+  rsvp       Rsvp?
 
   @@unique([eventId, phone], map: "guests_event_phone_key")
   @@index([eventId, name], map: "guests_event_name_idx")
@@ -561,6 +564,40 @@ model GuestFunctionOverride {
   @@id([guestId, functionId])
   @@index([functionId], map: "guest_function_overrides_function_idx")
   @@map("guest_function_overrides")
+}
+
+/// Personal replies follow the household across link replacements. An open or group
+/// link can receive independent replies, each identified by a private browser key.
+model Rsvp {
+  id          String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  linkId      String       @map("link_id") @db.Uuid
+  link        InviteLink   @relation(fields: [linkId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  guestId     String?      @unique @map("guest_id") @db.Uuid
+  guest       Guest?       @relation(fields: [guestId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  browserHash Bytes?       @map("browser_hash")
+  name        String
+  wish        String       @default("")
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  answers     RsvpAnswer[]
+
+  @@unique([linkId, browserHash])
+  @@index([linkId, createdAt], map: "rsvps_link_created_idx")
+  @@map("rsvps")
+}
+
+/// Zero adults and zero children is an explicit decline. No row means pending.
+model RsvpAnswer {
+  rsvpId     String        @map("rsvp_id") @db.Uuid
+  functionId String        @map("function_id") @db.Uuid
+  adults     Int
+  children   Int
+  rsvp       Rsvp          @relation(fields: [rsvpId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  function   EventFunction @relation(fields: [functionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([rsvpId, functionId])
+  @@index([functionId], map: "rsvp_answers_function_idx")
+  @@map("rsvp_answers")
 }
 
 enum Channel {

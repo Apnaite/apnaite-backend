@@ -12,7 +12,7 @@ import { PrismaService } from "../prisma/prisma.service.js";
 import { parseEventContent, uuidPattern, type EventContent, type Story, type VenueInput } from "./event-input.js";
 import { audioDetails, availableAudio, resolveMusic, savedAudio } from "./audio.js";
 import { activeTemplates, likeCount, likeFields, lockActiveTemplate, templateDefinition } from "./templates.js";
-import { visibleFunctionIds } from "./visibility.js";
+import { linkFunctionIds } from "./visibility.js";
 import { EventAccess, type Credentials } from "./event-access.js";
 import { hashToken, newLinkToken, newManageToken } from "./tokens.js";
 
@@ -367,15 +367,8 @@ export class EventsService {
     if (!design) notFound();
     const { template } = design;
 
-    const { guest, group } = link;
-    const seen = new Set(
-      visibleFunctionIds(event.functions, {
-        groupFunctionIds: (guest ? guest.groups.map(({ group }) => group) : group ? [group] : []).flatMap(
-          ({ functions }) => functions.map(({ functionId }) => functionId),
-        ),
-        overrides: guest?.overrides,
-      }),
-    );
+    const { guest } = link;
+    const seen = new Set(linkFunctionIds(link));
 
     const content = contentOf({ ...event, designs: [design] });
     return {

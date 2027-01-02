@@ -196,6 +196,9 @@ delete them without an account, and hosts choose which guests see which function
 | `POST`/`PATCH`/`DELETE /api/events/:id/groups…` | manage token or owner | Groups and their functions; `…/new-link` replaces a group's link |
 | `POST`/`PATCH`/`DELETE /api/events/:id/guests…` | manage token or owner | Guests (paste many at once), overrides, `…/new-link`, `…/sent` |
 | `POST /api/invites/:linkToken/opened` | the guest page | Counts an open (sent by the page after it loads, so link previews don't count) |
+| `GET /api/invites/:linkToken/rsvp` | invited household | Current reply, or 204 if none of the visible functions has an answer |
+| `PUT /api/invites/:linkToken/rsvp` | invited household | Save or replace the household's reply |
+| `GET /api/events/:id/rsvps` | manage token, owner or editor | Current functions and households, including pending personal invitations |
 
 - Send the manage token in the `X-Manage-Token` header. Only its SHA-256 hash is stored.
 - An event holds the facts (people, venues, functions with their own date, time, place and dress
@@ -214,6 +217,29 @@ delete them without an account, and hosts choose which guests see which function
 - Who sees a function: `ALL_INVITEES` functions, plus the functions of the guest's groups, plus
   `ALLOW` overrides, minus `DENY` overrides (`src/events/visibility.ts`). Guests only ever receive
   the functions they may see.
+
+## Live RSVPs
+
+A personal invitation identifies its guest even when the host replaces the link. On an open or
+group invitation, generate a random UUID v4 once per link and browser. Keep it private and send it
+as `X-RSVP-Key` on both reads and writes. Without the key, GET returns 204 and PUT returns 400.
+Only a hash is stored. A different browser or cleared storage starts a separate household on
+shared invitations. Each shared link accepts up to 500 new households per hour. Existing replies
+can still be edited.
+
+Send `name` (up to 85 characters), `wish` (up to 500, empty allowed) and `answers`, one
+`{ functionId, adults, children }` per visible function. Use zero for both counts to decline.
+Each count is a whole number up to 20, with the guest's personal limits applied on personal links.
+The reply includes `updatedAt` in UTC. Hidden and deleted functions are omitted from both guest
+and host replies. A newly added function starts without an answer.
+
+The dashboard returns `functions` and `households`. Each household has `seesFunctionIds` and
+a nullable `reply`. Personal rows include the host's guest name and any phone and active link
+for reminders. Shared links add a row only when a household replies and expose no contact details
+or link tokens.
+
+After `npm run build`, run `node --test test/rsvps.test.mjs`. Set `TEST_DATABASE_URL` to
+a migrated local database ending in `_test` to include HTTP and PostgreSQL checks.
 
 ## Template reactions
 

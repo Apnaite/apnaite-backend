@@ -9,13 +9,6 @@ import { visibleFunctionIds } from "./visibility.js";
 
 type Tx = Prisma.TransactionClient;
 
-/** A guest's or group's current link (replaced links are kept, revoked). */
-const activeLink = {
-  where: { revokedAt: null },
-  orderBy: { createdAt: "desc" },
-  take: 1,
-} satisfies Prisma.InviteLinkFindManyArgs;
-
 function uniqueViolation(error: unknown) {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 }
@@ -33,8 +26,13 @@ export class GuestsService {
   constructor(private readonly prisma: PrismaService) {}
 
   /** Everything the host's guest page shows, in one read. */
-  async overview(eventId: string) {
-    const event = await this.prisma.event.findUniqueOrThrow({
+  async overview(eventId: string, db: Tx = this.prisma) {
+    const activeLink = {
+      where: { revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+      orderBy: { createdAt: "desc" },
+      take: 1,
+    } satisfies Prisma.InviteLinkFindManyArgs;
+    const event = await db.event.findUniqueOrThrow({
       where: { id: eventId },
       select: {
         functions: {
