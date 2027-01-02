@@ -125,6 +125,14 @@ export class StoryDto {
 }
 
 export class CustomizationDto {
+  @ApiPropertyOptional({ enum: ["bride", "groom"], description: "Whose name appears first in the animated editor. Hidden from guests." })
+  invitingSide?: "bride" | "groom";
+
+  @ApiPropertyOptional({
+    description: "Show names and the date on link previews. Defaults to true for new animated invitations. Omit on edit to keep the saved setting. Older invitations without a setting stay private.",
+  })
+  showPreviewDetails?: boolean;
+
   @ApiPropertyOptional({ example: "https://photos.app.goo.gl/xyz", description: "Animated designs only." })
   galleryUrl?: string;
 
@@ -172,15 +180,25 @@ export class ReplaceEventDto extends EventContentDto {
   revision!: number;
 }
 
-export class CreateEventResponseDto {
-  @ApiProperty({ format: "uuid" })
-  eventId!: string;
+export class LinkPreviewDto {
+  @ApiProperty({ minimum: 1, description: "Send the revision you loaded. The response includes the new revision." })
+  revision!: number;
 
+  @ApiProperty({ description: "Allow names and the date on link previews." })
+  showPreviewDetails!: boolean;
+}
+
+export class ManageLinkDto {
   @ApiProperty({
-    description: "Lets this host edit without an account. Returned only once; keep it private.",
+    description: "Lets this host edit without an account. Returned only once. Keep it private.",
     example: "Zr4x1pA3dS0kqL8vYw2mN6tH9bC5eF7gJ1uV3oI0aXs",
   })
   manageToken!: string;
+}
+
+export class CreateEventResponseDto extends ManageLinkDto {
+  @ApiProperty({ format: "uuid" })
+  eventId!: string;
 
   @ApiProperty({ example: "k7f3x9qm2a4b", description: "Guests open /i/<linkToken>." })
   linkToken!: string;
@@ -221,6 +239,9 @@ export class AudioTrackDto {
 }
 
 export class ManagedEventDto extends EventContentDto {
+  @ApiProperty({ description: "The current session owns this invitation and may replace its private edit link." })
+  canRotateManageLink!: boolean;
+
   @ApiProperty({ type: [AudioTrackDto], description: "Available choices plus the saved track, even if retired." })
   audioTracks!: AudioTrackDto[];
 
@@ -299,7 +320,7 @@ export class InvitationViewDto extends EventContentDto {
   declare functions: FunctionViewDto[];
 }
 
-export class MyEventDto {
+export class MyEventDto extends LinkPreviewDto {
   @ApiProperty({ format: "uuid" })
   id!: string;
 

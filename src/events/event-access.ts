@@ -41,9 +41,10 @@ export class EventAccess {
     credentials: Credentials,
     event: { manageTokenHash: Uint8Array; members?: { role: MemberRole }[] },
   ) {
-    const byToken =
-      credentials.manageToken !== null && tokenMatches(credentials.manageToken, event.manageTokenHash);
-    return byToken || (event.members?.some(({ role }) => editorRoles.includes(role)) ?? false);
+    // An old edit link must not appear usable (and get saved again) in an owner's browser.
+    // Dashboard requests omit the key and continue to use the session.
+    if (credentials.manageToken !== null) return tokenMatches(credentials.manageToken, event.manageTokenHash);
+    return event.members?.some(({ role }) => editorRoles.includes(role)) ?? false;
   }
 
   /**

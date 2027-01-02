@@ -188,6 +188,8 @@ delete them without an account, and hosts choose which guests see which function
 | `POST /api/events` | anyone | Create an invitation. Returns `linkToken` (guests open `/i/<linkToken>`) and `manageToken`, shown once |
 | `GET /api/invites/:linkToken` | anyone with the link | What guests see; phone numbers only where `showPhone` is true |
 | `GET /api/events/:id` | manage token or owner | Load for editing, with `revision` |
+| `POST /api/events/:id/manage-link` | current owner session only | Replace the private edit key and return the new `manageToken` once |
+| `PUT /api/events/:id/link-preview` | manage token, owner or editor | Update only `showPreviewDetails` for an animated invitation using the current `revision` |
 | `PUT /api/events/:id` | manage token or owner | Replace the content; send the `revision` you loaded (a newer one gives 409) |
 | `DELETE /api/events/:id` | manage token or owner | Delete it; its links stop working at once |
 | `GET /api/events/mine` | logged in | Invitations the user created while logged in |
@@ -202,6 +204,19 @@ delete them without an account, and hosts choose which guests see which function
 | `GET /api/events/:id/rsvps` | manage token, owner or editor | Current functions and households, including pending personal invitations |
 
 - Send the manage token in the `X-Manage-Token` header. Only its SHA-256 hash is stored.
+- The owner can replace a lost edit key from a signed-in session or the original anonymous
+  browser session. Managed responses include `canRotateManageLink`. Replacing the key
+  invalidates the old one without changing the invitation revision, guest links or replies.
+  A private edit key alone cannot authorize a replacement.
+- For animated invitations, send `customization.invitingSide` (`bride` or `groom`) to remember
+  which name comes first in the editor. Only host responses include this preference.
+  New animated invitations include names and the date on link previews by default.
+  Set `customization.showPreviewDetails` to `false` to hide them. Omitting this field on
+  edit keeps the current choice. Older invitations without a saved choice stay private.
+  Guests still see the full invitation when they open their link.
+  `GET /api/events/mine` returns the current `revision` and
+  `showPreviewDetails`. Send both fields to the link preview endpoint to change just that
+  preference. It returns the new revision and setting. A stale revision gives 409.
 - An event holds the facts (people, venues, functions with their own date, time, place and dress
   code). A design shows them with a template. The migration seeds the `templates` table once.
   Edit titles and statuses there. Only `ACTIVE` designs appear in the catalog, drafts, views,

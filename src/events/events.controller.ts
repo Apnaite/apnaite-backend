@@ -39,7 +39,9 @@ import {
   CreateEventDto,
   CreateEventResponseDto,
   InvitationViewDto,
+  LinkPreviewDto,
   ManagedEventDto,
+  ManageLinkDto,
   MyEventDto,
   ReplaceEventDto,
   TemplateDto,
@@ -54,6 +56,13 @@ const manageHeader = ApiHeader({
   description: "The manage token from creating the event. Not needed when logged in as its owner.",
 });
 
+function contentRevision(value: unknown) {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 2_147_483_647) {
+    throw new BadRequestException("revision: Send the revision you loaded.");
+  }
+  return value;
+}
+
 @ApiTags("events")
 @Controller("events")
 export class EventsController {
@@ -67,6 +76,7 @@ export class EventsController {
   }
 
   @Post()
+  @Header("Cache-Control", "private, no-store")
   @ApiOperation({
     summary: "Create an invitation",
     description:
@@ -99,7 +109,43 @@ export class EventsController {
     return this.events.mine(user.id);
   }
 
+  @Post(":id/manage-link")
+  @HttpCode(200)
+  @Header("Cache-Control", "private, no-store")
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth()
+  @ApiOperation({
+    summary: "Replace the invitation's private edit link",
+    description: "Only the owner session may do this. The previous edit key stops working. Guest links and RSVPs stay unchanged.",
+  })
+  @ApiOkResponse({ type: ManageLinkDto })
+  @ApiUnauthorizedResponse({ type: ErrorDto })
+  @ApiNotFoundResponse({ description: "Unknown event or session does not own it.", type: ErrorDto })
+  rotateManageLink(@Param("id") id: string, @CurrentAuth() { user }: AuthContext) {
+    return this.events.rotateManageLink(id, user.id);
+  }
+
+  @Put(":id/link-preview")
+  @Header("Cache-Control", "private, no-store")
+  @manageHeader
+  @ApiOperation({ summary: "Change only the link preview privacy of an animated invitation" })
+  @ApiBody({ type: LinkPreviewDto })
+  @ApiOkResponse({ type: LinkPreviewDto })
+  @ApiBadRequestResponse({ type: ErrorDto })
+  @ApiNotFoundResponse({ type: ErrorDto })
+  @ApiConflictResponse({ description: "Someone saved a newer revision first.", type: ErrorDto })
+  async linkPreview(@Param("id") id: string, @Body() body: unknown, @Req() request: ClientRequest) {
+    const { revision, showPreviewDetails } = object(body, "body");
+    if (typeof showPreviewDetails !== "boolean") {
+      throw new BadRequestException("showPreviewDetails: Send true or false.");
+    }
+    const eventId = await this.access.requireEditable(id, request);
+    return this.events.updateLinkPreview(eventId, contentRevision(revision), showPreviewDetails);
+  }
+
   @Get(":id")
+  @Header("Cache-Control", "private, no-store")
   @manageHeader
   @ApiOperation({ summary: "Load an invitation for editing" })
   @ApiOkResponse({ type: ManagedEventDto })
@@ -109,6 +155,7 @@ export class EventsController {
   }
 
   @Put(":id")
+  @Header("Cache-Control", "private, no-store")
   @manageHeader
   @ApiOperation({
     summary: "Replace an invitation's content",
@@ -120,13 +167,10 @@ export class EventsController {
   @ApiNotFoundResponse({ type: ErrorDto })
   @ApiConflictResponse({ description: "Someone saved a newer revision first.", type: ErrorDto })
   async replace(@Param("id") id: string, @Body() body: unknown, @Req() request: ClientRequest) {
-    const { revision } = object(body, "body");
-    if (!Number.isInteger(revision) || (revision as number) < 1) {
-      throw new BadRequestException("revision: Send the revision you loaded.");
-    }
+    const revision = contentRevision(object(body, "body").revision);
     const { event, template } = await this.editable(id, request);
     const content = parseEventContent(body, template);
-    await this.events.replace(event.id, revision as number, content);
+    await this.events.replace(event.id, revision, content);
     return this.events.manageView(await this.editable(id, request));
   }
 

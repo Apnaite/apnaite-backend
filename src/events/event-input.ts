@@ -85,7 +85,12 @@ export interface EventContent {
   people: PersonInput[];
   venue: VenueInput | null;
   functions: FunctionInput[];
-  customization: { galleryUrl?: string; music?: string };
+  customization: {
+    galleryUrl?: string;
+    music?: string;
+    invitingSide?: "bride" | "groom";
+    showPreviewDetails?: boolean;
+  };
 }
 
 type Fields = Record<string, unknown>;
@@ -332,6 +337,17 @@ export function parseEventContent(body: unknown, template: TemplateDefinition): 
   }
 
   const customization = object(fields.customization ?? {}, "customization");
+  const { invitingSide, showPreviewDetails } = customization;
+  if (invitingSide !== undefined && (
+    template.format !== DesignFormat.ANIMATED || (invitingSide !== "bride" && invitingSide !== "groom")
+  )) {
+    fail("customization.invitingSide", "Choose bride or groom for an animated invitation.");
+  }
+  if (showPreviewDetails !== undefined && (
+    template.format !== DesignFormat.ANIMATED || typeof showPreviewDetails !== "boolean"
+  )) {
+    fail("customization.showPreviewDetails", "Send true or false for an animated invitation.");
+  }
   const music = customization.music;
   // The write transaction checks the actual assignment, including any previously pinned track.
   if (music !== undefined && (
@@ -353,6 +369,11 @@ export function parseEventContent(body: unknown, template: TemplateDefinition): 
     people,
     venue: venue(fields.venue, "venue", true),
     functions,
-    customization: { ...(galleryUrl && { galleryUrl }), ...(music && { music }) },
+    customization: {
+      ...(galleryUrl && { galleryUrl }),
+      ...(music && { music }),
+      ...(invitingSide && { invitingSide }),
+      ...(showPreviewDetails !== undefined && { showPreviewDetails }),
+    },
   };
 }
