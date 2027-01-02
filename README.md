@@ -191,6 +191,7 @@ delete them without an account, and hosts choose which guests see which function
 | `PUT /api/events/:id` | manage token or owner | Replace the content; send the `revision` you loaded (a newer one gives 409) |
 | `DELETE /api/events/:id` | manage token or owner | Delete it; its links stop working at once |
 | `GET /api/events/mine` | logged in | Invitations the user created while logged in |
+| `POST /api/events/:id/function-links` | manage token, owner or editor | Reuse or create links for all functions, friends and the main ceremony |
 | `GET /api/events/:id/guests` | manage token or owner | Guest list, groups, and which functions each link shows |
 | `PATCH /api/events/:id/functions/:functionId` | manage token or owner | `audience`: everyone, or only chosen groups and guests |
 | `POST`/`PATCH`/`DELETE /api/events/:id/groups…` | manage token or owner | Groups and their functions; `…/new-link` replaces a group's link |
@@ -217,6 +218,15 @@ delete them without an account, and hosts choose which guests see which function
 - Who sees a function: `ALL_INVITEES` functions, plus the functions of the guest's groups, plus
   `ALLOW` overrides, minus `DENY` overrides (`src/events/visibility.ts`). Guests only ever receive
   the functions they may see.
+
+## Sharing selected functions
+
+The host opens Guests & links to generate up to three choices from the saved schedule.
+The all-functions option uses the original guest link when all functions are public.
+An exact selection grants only the listed functions, including any explicitly listed private ones.
+It never grants future additions. Making a function private removes it from earlier selections.
+Normal open, group and personal links keep their audience rules. Guests use the same browser-based
+RSVP flow on selections as on other shared links. Apply `20270102010000_function_links` before deploying.
 
 ## Live RSVPs
 

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Req } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, Patch, Post, Req } from "@nestjs/common";
 import {
   ApiBadRequestResponse,
   ApiBody,
@@ -17,6 +17,7 @@ import { uuidPattern } from "./event-input.js";
 import { parseAudience, parseGroup, parseGuest, parseNewGuests } from "./guest-input.js";
 import {
   AudienceDto,
+  FunctionLinksDto,
   GroupInputDto,
   GuestInputDto,
   GuestListDto,
@@ -55,6 +56,15 @@ export class GuestsController {
   @ApiOkResponse({ type: GuestListDto })
   async list(@Param("eventId") eventId: string, @Req() request: ClientRequest) {
     return this.guests.overview(await this.editable(eventId, request));
+  }
+
+  @Post("function-links")
+  @HttpCode(200)
+  @Header("Cache-Control", "private, no-store")
+  @ApiOperation({ summary: "Get or create shareable links for the invitation’s main function combinations" })
+  @ApiOkResponse({ type: FunctionLinksDto })
+  async functionLinks(@Param("eventId") eventId: string, @Req() request: ClientRequest) {
+    return this.guests.functionLinks(await this.editable(eventId, request));
   }
 
   @Patch("functions/:functionId")

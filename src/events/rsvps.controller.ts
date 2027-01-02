@@ -20,7 +20,7 @@ import { RsvpsService } from "./rsvps.service.js";
 const browserKey = {
   name: "X-RSVP-Key",
   required: false,
-  description: "Private, random UUID v4 per browser and shared invitation. Required to save on GROUP and OPEN links.",
+  description: "Private, random UUID v4 per browser and shared invitation. Required to save on GROUP, SELECTION and OPEN links.",
 };
 
 @ApiTags("rsvps")

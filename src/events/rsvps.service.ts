@@ -7,7 +7,7 @@ import { GuestsService } from "./guests.service.js";
 import { browserKeyHash, parseRsvp } from "./rsvp-input.js";
 import type { RsvpDashboardDto, RsvpHouseholdDto, RsvpReplyDto } from "./rsvps.dto.js";
 import { isLinkToken } from "./tokens.js";
-import { linkFunctionIds } from "./visibility.js";
+import { linkFunctionIds, selectedFunctionIds } from "./visibility.js";
 
 const replyFields = {
   name: true,
@@ -30,7 +30,7 @@ async function audience(tx: Prisma.TransactionClient, token: string, key?: strin
   const link = await tx.inviteLink.findUnique({
     where: { token },
     select: {
-      id: true, eventId: true, kind: true, revokedAt: true, expiresAt: true,
+      id: true, eventId: true, kind: true, functionIds: true, revokedAt: true, expiresAt: true,
       event: {
         select: {
           status: true,
@@ -127,7 +127,7 @@ export class RsvpsService {
       const roster = await this.guests.overview(eventId, tx);
       const replies = await tx.rsvp.findMany({
         where: { link: { eventId } },
-        select: { ...replyFields, id: true, guestId: true, link: { select: { kind: true, groupId: true } } },
+        select: { ...replyFields, id: true, guestId: true, link: { select: { kind: true, groupId: true, functionIds: true } } },
         orderBy: { createdAt: "asc" },
       });
       const personal = new Map(replies.filter((row) => row.guestId).map((row) => [row.guestId, row]));
@@ -143,9 +143,11 @@ export class RsvpsService {
       const groups = new Map(roster.groups.map((group) => [group.id, group.seesFunctionIds]));
       for (const row of replies) {
         if (row.guestId || row.link.kind === LinkKind.PERSONAL) continue;
-        const seesFunctionIds = row.link.kind === LinkKind.OPEN
-          ? roster.openLink.seesFunctionIds
-          : groups.get(row.link.groupId ?? "") ?? [];
+        const seesFunctionIds = row.link.kind === LinkKind.SELECTION
+          ? selectedFunctionIds(roster.functions, row.link.functionIds)
+          : row.link.kind === LinkKind.OPEN
+            ? roster.openLink.seesFunctionIds
+            : groups.get(row.link.groupId ?? "") ?? [];
         const reply = visibleReply(row, seesFunctionIds);
         if (reply) households.push({
           id: row.id, kind: row.link.kind, name: reply.name, phone: null, linkToken: null, seesFunctionIds, reply,
